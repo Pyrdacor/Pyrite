@@ -36,6 +36,10 @@ cshiftc build Sandbox    # the sample game -> Sandbox/bin/Sandbox.exe
   runs alone, and the folder wins while developing. The PNGs in `assets/` are the sources now (made once by a scratch
   program; edit them in a paint program). Screens get the loaded `Art` in their `Create` and pass it on when they
   switch, because a screen's `Create` cannot use `try`.
+- Input: a game names its actions in an enum and asks an `InputMap<Action>` for them (`map.Read(frame.Input)`),
+  never for keys; the Sandbox's keys are `DefaultControls()` changed by `assets/controls.txt` and live in `Art.Controls`.
+  Hints on the screen are made from the bindings, so they follow a rebinding. The mouse wheel stays raw input
+  (notches, not held).
 - Checking what a window program draws without a screen: render screens into `Renderer2D.Screen` from a small
   program and `Image.Save` them as PNG (a scratch project can list single source files of the Sandbox).
 

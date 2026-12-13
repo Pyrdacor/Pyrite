@@ -1,0 +1,67 @@
+/// What the player does in the Sandbox. The screens ask for these instead of keys; the keys are the defaults of
+/// [DefaultControls], changed by `assets/controls.txt`.
+enum Action : int32
+{
+    /// Turn the ship left, run left.
+    Left,
+    /// Turn the ship right, run right.
+    Right,
+    /// Thrust (the ship).
+    Up,
+    /// Brake (the ship).
+    Down,
+    /// Jump (the platform level).
+    Jump,
+    /// Turn the turret to the left.
+    TurretLeft,
+    /// Turn the turret to the right.
+    TurretRight,
+    /// Zoom in.
+    ZoomIn,
+    /// Zoom out.
+    ZoomOut,
+    /// Turn the camera with the ship, or not.
+    Camera,
+    /// Drop a box where the mouse points.
+    Drop,
+    /// The solar system (on the title).
+    Start,
+    /// The platform level (on the title).
+    Platforms,
+    /// Back to the title; on the title: quit.
+    Back
+}
+
+/// The keys of the actions when `assets/controls.txt` does not change them.
+InputMap<Action> DefaultControls()
+{
+    var map = InputMap<Action>.Create();
+    map.Bind(Action.Left, Key.Left);
+    map.Bind(Action.Left, Key.A);
+    map.Bind(Action.Right, Key.Right);
+    map.Bind(Action.Right, Key.D);
+    map.Bind(Action.Up, Key.Up);
+    map.Bind(Action.Up, Key.W);
+    map.Bind(Action.Down, Key.Down);
+    map.Bind(Action.Down, Key.S);
+    map.Bind(Action.Jump, Key.Space);
+    map.Bind(Action.Jump, Key.Up);
+    map.Bind(Action.Jump, Key.W);
+    map.Bind(Action.TurretLeft, Key.Q);
+    map.Bind(Action.TurretRight, Key.E);
+    map.Bind(Action.ZoomIn, Key.Plus);
+    map.Bind(Action.ZoomOut, Key.Minus);
+    map.Bind(Action.Camera, Key.R);
+    map.Bind(Action.Drop, MouseButton.Left);
+    map.Bind(Action.Start, Key.Enter);
+    map.Bind(Action.Platforms, Key.P);
+    map.Bind(Action.Back, Key.Escape);
+    return map;
+}
+
+/// The name of the first key of `action` in capitals (`SPACE`), for the hints on the screens; `-` without one.
+string KeyName(InputMap<Action> controls, Action action)
+{
+    var bindings = controls.BindingsOf(action);
+    return bindings.Length == 0 ? "-" : bindings[0].ToString().ToUpper();
+}

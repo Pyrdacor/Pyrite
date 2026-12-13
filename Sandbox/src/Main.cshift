@@ -1,7 +1,10 @@
 // Sandbox: a playground for Pyrite. A title screen, a level with a small solar system, a ship with a turret and a
 // camera that follows it (the scene graph, transformations of nodes and their children), and a platform level (a tile
 // map and collisions, an animated player, a font from an image). Its pictures and the platform level are files in
-// assets/, built into the program. It also shows how a game switches between its screens.
+// assets/, built into the program. It also shows how a game switches between its screens, and input actions: the
+// screens ask for actions (Controls.cshift), and assets/controls.txt sets their keys.
+//
+// The default keys:
 //
 //   title:  Enter     the solar system
 //           P         the platform level

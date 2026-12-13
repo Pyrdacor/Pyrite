@@ -91,8 +91,8 @@ struct PlatformScreen : IScreen<Screen>
 
     void Update(ref Frame<Screen> frame)
     {
-        var input = frame.Input;
-        if (input.JustPressed(Key.Escape))
+        var actions = Art.Controls.Read(frame.Input);
+        if (actions.JustPressed(Action.Back))
         {
             frame.SwitchTo(TitleScreen.Create(Art));
             return;
@@ -101,8 +101,8 @@ struct PlatformScreen : IScreen<Screen>
         double dt = Math.Min(frame.DeltaTime, 1.0 / 30.0);
         Time += dt;
 
-        _Run(input, dt);
-        _Jump(input, dt);
+        _Run(actions, dt);
+        _Jump(actions, dt);
         var move = Map.Move(Body, Velocity.Scale(dt));
         Body = move.Box;
         if (move.HitBottom || move.HitTop)
@@ -132,16 +132,14 @@ struct PlatformScreen : IScreen<Screen>
         string coins = Coins.Count() == 0 ? "All coins!" : $"Coins {collected}/{CoinCount}";
         renderer.DrawText(Art.Font, 4, 4, coins, Color.White());
         renderer.Canvas.FillRect(Rect.Create(0, Height - 12, Width, 12), Color.Black().WithAlpha(150));
-        renderer.Canvas.Text(font, 4, Height - 10, "ARROWS/AD: RUN  SPACE/UP/W: JUMP  ESC: TITLE", Color.FromRgb(0xC8D3E0u));
+        var keys = Art.Controls;
+        string hint = $"{KeyName(keys, Action.Left)} {KeyName(keys, Action.Right)}: RUN  {KeyName(keys, Action.Jump)}: JUMP  {KeyName(keys, Action.Back)}: TITLE";
+        renderer.Canvas.Text(font, 4, Height - 10, hint, Color.FromRgb(0xC8D3E0u));
     }
 
-    void _Run(const ref Input input, double dt)
+    void _Run(const ref Actions<Action> actions, double dt)
     {
-        double direction = 0.0;
-        if (input.IsDown(Key.Left) || input.IsDown(Key.A))
-            direction -= 1.0;
-        if (input.IsDown(Key.Right) || input.IsDown(Key.D))
-            direction += 1.0;
+        double direction = actions.Axis(Action.Left, Action.Right);
         double target = direction * RunSpeed;
         double step = RunAcceleration * dt;
         if (Velocity.X < target)
@@ -152,11 +150,10 @@ struct PlatformScreen : IScreen<Screen>
             Scene.SetFlip(Player, direction < 0.0 ? Flip.Horizontal : Flip.None); // face the way the player runs
     }
 
-    void _Jump(const ref Input input, double dt)
+    void _Jump(const ref Actions<Action> actions, double dt)
     {
-        bool jumpKey = input.IsDown(Key.Space) || input.IsDown(Key.Up) || input.IsDown(Key.W);
-        bool jumpPressed = input.JustPressed(Key.Space) || input.JustPressed(Key.Up) || input.JustPressed(Key.W);
-        if (jumpPressed && Map.StandsOn(Body))
+        bool jumpKey = actions.IsDown(Action.Jump);
+        if (actions.JustPressed(Action.Jump) && Map.StandsOn(Body))
             Velocity.Y = -JumpSpeed;
         // letting go of the key early makes a lower jump: the player falls back sooner
         double gravity = Velocity.Y < 0.0 && !jumpKey ? 2.5 * Gravity : Gravity;

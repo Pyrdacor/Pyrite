@@ -29,7 +29,8 @@ struct TitleScreen : IScreen<Screen>
             .Scaled(3.0)
             .OnLayer(1));
         var font = Font.Tiny5x7();
-        string hint = "ENTER: SPACE   P: PLATFORMS   ESC: QUIT";
+        var keys = art.Controls;
+        string hint = $"{KeyName(keys, Action.Start)}: SPACE   {KeyName(keys, Action.Platforms)}: PLATFORMS   {KeyName(keys, Action.Back)}: QUIT";
         scene.Add(Node.Label("hint", hint, font, Color.White())
             .At((double)(Width - font.Measure(hint)) / 2.0, 160.0)
             .OnLayer(1));
@@ -39,11 +40,12 @@ struct TitleScreen : IScreen<Screen>
 
     void Update(ref Frame<Screen> frame)
     {
-        if (frame.Input.JustPressed(Key.Enter))
+        var actions = Art.Controls.Read(frame.Input);
+        if (actions.JustPressed(Action.Start))
             frame.SwitchTo(LevelScreen.Create(Art));
-        if (frame.Input.JustPressed(Key.P))
+        if (actions.JustPressed(Action.Platforms))
             frame.SwitchTo(PlatformScreen.Create(Art));
-        if (frame.Input.JustPressed(Key.Escape))
+        if (actions.JustPressed(Action.Back))
             frame.Quit();
 
         Scene.Rotate(Ring, 0.4 * frame.DeltaTime);

@@ -1,0 +1,174 @@
+namespace Pyrite;
+
+enum _Act : int32
+{
+    Left,
+    Right,
+    Up,
+    Down,
+    Jump,
+    Fire
+}
+
+InputMap<_Act> _TestControls()
+{
+    var map = InputMap<_Act>.Create();
+    map.Bind(_Act.Left, Key.Left);
+    map.Bind(_Act.Left, Key.A);
+    map.Bind(_Act.Right, Key.Right);
+    map.Bind(_Act.Right, Key.D);
+    map.Bind(_Act.Up, Key.Up);
+    map.Bind(_Act.Down, Key.Down);
+    map.Bind(_Act.Jump, Key.Space);
+    map.Bind(_Act.Jump, Key.W);
+    map.Bind(_Act.Fire, MouseButton.Left);
+    return map;
+}
+
+// an input with the keys `held` held now and `before` held in the frame before
+Input _Keys(Key[] held, Key[] before)
+{
+    var input = Input.Create();
+    foreach (var key in before)
+        input.HeldBefore.Add(key);
+    foreach (var key in held)
+    {
+        input.Held.Add(key);
+        if (!input.HeldBefore.Contains(key))
+            input.Keys.Add(key);
+    }
+    return input;
+}
+
+test "an action is down while any of its keys is"
+{
+    var map = _TestControls();
+    Assert.True(map.Read(_Keys([Key.A], [])).IsDown(_Act.Left));
+    Assert.True(map.Read(_Keys([Key.Left], [])).IsDown(_Act.Left));
+    Assert.False(map.Read(_Keys([Key.D], [])).IsDown(_Act.Left));
+    Assert.False(map.Read(Input.Create()).IsDown(_Act.Left));
+}
+
+test "an action goes down once, not again for a second key"
+{
+    var map = _TestControls();
+    Assert.True(map.Read(_Keys([Key.Space], [])).JustPressed(_Act.Jump));
+    Assert.False(map.Read(_Keys([Key.Space], [Key.Space])).JustPressed(_Act.Jump));
+    // Space is still held when W goes down: the jump is already down
+    Assert.False(map.Read(_Keys([Key.Space, Key.W], [Key.Space])).JustPressed(_Act.Jump));
+}
+
+test "an action goes up when its last key is let go"
+{
+    var map = _TestControls();
+    Assert.True(map.Read(_Keys([], [Key.Space])).JustReleased(_Act.Jump));
+    Assert.False(map.Read(_Keys([Key.W], [Key.Space, Key.W])).JustReleased(_Act.Jump));
+    Assert.False(map.Read(_Keys([], [])).JustReleased(_Act.Jump));
+}
+
+test "a tap within one frame counts as pressed"
+{
+    var map = _TestControls();
+    var input = Input.Create();
+    input.Keys.Add(Key.Space);   // down and up again before the frame ended: not held
+    Assert.True(map.Read(input).JustPressed(_Act.Jump));
+    Assert.False(map.Read(input).IsDown(_Act.Jump));
+}
+
+test "a mouse button binds an action"
+{
+    var map = _TestControls();
+    var input = Input.Create();
+    input.MouseDown = true;
+    input.MousePressed = true;
+    var actions = map.Read(input);
+    Assert.True(actions.IsDown(_Act.Fire));
+    Assert.True(actions.JustPressed(_Act.Fire));
+    input.MousePressed = false;
+    Assert.False(map.Read(input).JustPressed(_Act.Fire));
+    input.MouseDown = false;
+    input.MouseReleased = true;
+    Assert.True(map.Read(input).JustReleased(_Act.Fire));
+}
+
+test "axes and directions"
+{
+    var map = _TestControls();
+    Assert.Equal(-1.0, map.Read(_Keys([Key.A], [])).Axis(_Act.Left, _Act.Right));
+    Assert.Equal(0.0, map.Read(_Keys([Key.A, Key.D], [])).Axis(_Act.Left, _Act.Right));
+    Assert.Equal(1.0, map.Read(_Keys([Key.Right], [])).Axis(_Act.Left, _Act.Right));
+    var straight = map.Read(_Keys([Key.Down], [])).Direction(_Act.Left, _Act.Right, _Act.Up, _Act.Down);
+    Assert.Equal(0.0, straight.X);
+    Assert.Equal(1.0, straight.Y);
+    var diagonal = map.Read(_Keys([Key.Left, Key.Up], [])).Direction(_Act.Left, _Act.Right, _Act.Up, _Act.Down);
+    Assert.True(Math.Abs(diagonal.Length() - 1.0) < 1e-9);
+    Assert.True(diagonal.X < 0.0 && diagonal.Y < 0.0);
+}
+
+test "bindings parse from text and replace only the actions it names"
+{
+    var map = _TestControls();
+    var text = "# the player's keys\n\njump = Up, mouseRIGHT\r\nFire =\n";
+    if (map.Apply(text) is error e)
+        Assert.Fail(e.Message);
+    Assert.Equal("Up/MouseRight", map.Describe(_Act.Jump));
+    Assert.Equal("-", map.Describe(_Act.Fire));
+    Assert.Equal("Left/A", map.Describe(_Act.Left));
+    Assert.True(map.Read(_Keys([Key.Up], [])).IsDown(_Act.Jump));
+    Assert.False(map.Read(_Keys([Key.Space], [])).IsDown(_Act.Jump));
+}
+
+test "bad binding text is an error with the line and changes nothing"
+{
+    var map = _TestControls();
+    if (map.Apply("Jump = Up\nDash = X") is error e)
+        Assert.True(e.Message.Contains("line 2") && e.Message.Contains("Dash"));
+    else
+        Assert.Fail("an unknown action was accepted");
+    if (map.Apply("Jump = Spacebar") is error k)
+        Assert.True(k.Message.Contains("Spacebar"));
+    else
+        Assert.Fail("an unknown key was accepted");
+    if (map.Apply("Jump Space") is not error)
+        Assert.Fail("a line without '=' was accepted");
+    Assert.Equal("Space/W", map.Describe(_Act.Jump));
+}
+
+test "bindings written as text read back the same"
+{
+    var map = _TestControls();
+    var text = map.ToText();
+    Assert.True(text.Contains("Left = Left, A\n"));
+    Assert.True(text.Contains("Fire = MouseLeft\n"));
+    var copy = InputMap<_Act>.Create();
+    if (copy.Apply(text) is error e)
+        Assert.Fail(e.Message);
+    Assert.Equal(text, copy.ToText());
+}
+
+test "a copy of a map has bindings of its own"
+{
+    var map = _TestControls();
+    var shared = map;
+    var own = map.Copy();
+    own.Clear(_Act.Jump);
+    shared.Bind(_Act.Jump, Key.J);
+    Assert.Equal("Space/W/J", map.Describe(_Act.Jump));
+    Assert.Equal("-", own.Describe(_Act.Jump));
+}
+
+test "the first key pressed in a frame, for rebinding"
+{
+    var input = _Keys([Key.Space, Key.K], [Key.Space]);
+    if (Binding.FirstPressed(input) is Binding b)
+        Assert.Equal(Key.K, b.Key);
+    else
+        Assert.Fail("no key found");
+    var click = Input.Create();
+    click.RightPressed = true;
+    if (Binding.FirstPressed(click) is Binding m)
+        Assert.Equal("MouseRight", m.ToString());
+    else
+        Assert.Fail("no button found");
+    Assert.True(Binding.FirstPressed(Input.Create()) is not Binding);
+}

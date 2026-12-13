@@ -3,7 +3,7 @@
 A game framework for [CShift](https://github.com/Robert-Schneckenhaus/CShift). It builds on CShift's standard
 library (window, input, canvas, images) and adds scenes with a scene graph, 2D transformations that children inherit
 from their parents, a camera, tile maps with collisions, assets from files (or embedded in the program), image fonts,
-and a game loop.
+input actions that the player can rebind, and a game loop.
 
 2D comes first; a 3D renderer in the style of the early 90s (rays cast through a map with floors and ceilings of
 different heights, billboards for objects) is planned on top of the same scenes.
@@ -107,6 +107,27 @@ Error<int> Main()
   color; a proportional font measures each glyph by its pixels. `renderer.DrawText(font, x, y, text, color)` for a
   HUD; `Node.Label(name, text, font, color)` and `Node.CenteredLabel(...)` make text that turns and scales with its
   node; `scene.SetText(node, text)` changes it.
+- **InputMap**: the actions of a game are an enum; an `InputMap<Action>` binds keys and mouse buttons to them
+  (several per action), and the screens ask for actions. `map.Read(frame.Input)` gives the actions of a frame:
+  `IsDown`, `JustPressed` (once, also when a second key of the same action goes down), `JustReleased`,
+  `Axis(Left, Right)` (-1, 0, 1) and `Direction(...)` (at most 1 long). `map.Apply(text)` reads lines such as
+  `Jump = Space, Up, MouseLeft` (a file of the player over the defaults), `map.ToText()` writes them,
+  `Binding.FirstPressed(input)` finds the key for a "press a key" menu, `map.Describe(Action.Jump)` (`Space/Up`) is
+  for hints.
+
+  ```csharp
+  enum Action : int32 { Left, Right, Jump }
+
+  var controls = InputMap<Action>.Create();
+  controls.Bind(Action.Left, Key.Left);
+  controls.Bind(Action.Left, Key.A);
+  controls.Bind(Action.Jump, Key.Space);
+  try controls.Apply(try assets.LoadText("controls.txt"));
+
+  var actions = controls.Read(frame.Input);
+  velocity.X = actions.Axis(Action.Left, Action.Right) * speed;
+  if (actions.JustPressed(Action.Jump)) ...
+  ```
 - **Renderer2D**: draws a scene into the picture of the game: sorted by layer, then in the order of the graph.
   Sprites and rectangles can be turned and scaled freely. `renderer.Canvas` draws directly (a HUD).
 - **App / IScreen / Frame**: `App.Run` opens the window and calls `Update` and `Draw` of the current screen once a

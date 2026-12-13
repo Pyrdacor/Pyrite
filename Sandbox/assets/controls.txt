@@ -1,0 +1,19 @@
+# The keys of the Sandbox: an action, '=', and its keys and mouse buttons, separated by commas.
+# Keys are named as in System.Graphics.Key: A-Z, D0-D9 (digits), F1-F12, Left, Right, Up, Down, Space, Enter,
+# Escape, Tab, Plus, Minus, ...; mouse buttons: MouseLeft, MouseRight, MouseMiddle. Case does not matter.
+# An action left out here keeps its default key.
+
+Left = Left, A
+Right = Right, D
+Up = Up, W
+Down = Down, S
+Jump = Space, Up, W
+TurretLeft = Q
+TurretRight = E
+ZoomIn = Plus
+ZoomOut = Minus
+Camera = R
+Drop = MouseLeft
+Start = Enter
+Platforms = P
+Back = Escape

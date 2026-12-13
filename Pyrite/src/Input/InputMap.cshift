@@ -1,0 +1,449 @@
+namespace Pyrite;
+
+/// A mouse button of a [Binding].
+enum MouseButton : int32
+{
+    /// No button: the binding is a key.
+    None,
+    /// The left button.
+    Left,
+    /// The right button.
+    Right,
+    /// The middle button (the wheel).
+    Middle
+}
+
+/// A key or a mouse button that triggers an action of an [InputMap].
+struct Binding : IEquatable<Binding>, IHashable
+{
+    /// The key, or `Key.None` for a mouse button.
+    Key Key;
+    /// The mouse button, or `MouseButton.None` for a key.
+    MouseButton Button;
+
+    /// The binding of `key`.
+    static Binding OfKey(Key key)
+    {
+        return Binding { Key = key };
+    }
+
+    /// The binding of the mouse button `button`.
+    static Binding OfButton(MouseButton button)
+    {
+        return Binding { Button = button };
+    }
+
+    /// The binding named `name`: the name of a [Key] (`Space`, `A`, `D1`, `Left`, `F5`) or `MouseLeft`, `MouseRight`,
+    /// `MouseMiddle`; case does not matter. `null` for another name.
+    static Optional<Binding> Parse(StringSlice name)
+    {
+        string wanted = name.Trim().ToString().ToLower();
+        if (wanted == "mouseleft")
+            return OfButton(MouseButton.Left);
+        if (wanted == "mouseright")
+            return OfButton(MouseButton.Right);
+        if (wanted == "mousemiddle")
+            return OfButton(MouseButton.Middle);
+        // index 0 is Key.None, which binds nothing
+        for (var i = 1; i < Enum<Key>.Count; i += 1)
+        {
+            if (Enum<Key>.Names[i].ToLower() == wanted)
+                return OfKey(Enum<Key>.Values[i]);
+        }
+        return null;
+    }
+
+    /// The first key or mouse button that went down in this frame (the repeats of a held key do not count), or
+    /// `null`: for a menu that asks the player to press the key for an action.
+    static Optional<Binding> FirstPressed(const ref Input input)
+    {
+        if (input.Keys.IsCreated())
+        {
+            foreach (var key in input.Keys)
+            {
+                if (key != Key.None && !(input.HeldBefore.IsCreated() && input.HeldBefore.Contains(key)))
+                    return OfKey(key);
+            }
+        }
+        if (input.MousePressed)
+            return OfButton(MouseButton.Left);
+        if (input.RightPressed)
+            return OfButton(MouseButton.Right);
+        if (input.MiddlePressed)
+            return OfButton(MouseButton.Middle);
+        return null;
+    }
+
+    /// Whether it binds nothing (no key and no button).
+    bool IsEmpty()
+    {
+        return Key == Key.None && Button == MouseButton.None;
+    }
+
+    /// Whether the key or button is held down at the end of the frame.
+    bool IsDown(const ref Input input)
+    {
+        if (Button == MouseButton.Left)
+            return input.MouseDown;
+        if (Button == MouseButton.Right)
+            return input.RightDown;
+        if (Button == MouseButton.Middle)
+            return input.MiddleDown;
+        return Key != Key.None && input.IsDown(Key);
+    }
+
+    /// Whether the key or button was held down at the end of the frame before.
+    bool WasDown(const ref Input input)
+    {
+        if (Button != MouseButton.None)
+        {
+            bool down = IsDown(input);
+            bool pressed = _ButtonPressed(input);
+            bool released = _ButtonReleased(input);
+            // a button that went down in this frame was up before, unless it also went up first (down, up, down)
+            if (pressed)
+                return down && released;
+            return down || released;
+        }
+        return Key != Key.None && input.HeldBefore.IsCreated() && input.HeldBefore.Contains(Key);
+    }
+
+    /// Whether the key or button went down in this frame: once per press, without the repeats of a held key. A tap
+    /// that went down and up again within the frame counts too.
+    bool JustPressed(const ref Input input)
+    {
+        if (Button != MouseButton.None)
+            return _ButtonPressed(input);
+        if (Key == Key.None)
+            return false;
+        return input.JustPressed(Key) || (input.Pressed(Key) && !WasDown(input));
+    }
+
+    /// Whether the key or button went up in this frame.
+    bool JustReleased(const ref Input input)
+    {
+        if (Button != MouseButton.None)
+            return _ButtonReleased(input);
+        return Key != Key.None && input.JustReleased(Key);
+    }
+
+    /// The name that [Binding.Parse] reads: `Space`, `MouseLeft`; `None` for an empty binding.
+    string ToString()
+    {
+        if (Button != MouseButton.None)
+            return "Mouse" + Button;
+        return "" + Key;
+    }
+
+    /// Whether both bind the same key or button.
+    bool Equals(Binding other)
+    {
+        return Key == other.Key && Button == other.Button;
+    }
+
+    /// A hash of the key and the button.
+    int GetHashCode()
+    {
+        return (int)Key * 8 + (int)Button;
+    }
+
+    bool _ButtonPressed(const ref Input input)
+    {
+        if (Button == MouseButton.Left)
+            return input.MousePressed;
+        if (Button == MouseButton.Right)
+            return input.RightPressed;
+        if (Button == MouseButton.Middle)
+            return input.MiddlePressed;
+        return false;
+    }
+
+    bool _ButtonReleased(const ref Input input)
+    {
+        if (Button == MouseButton.Left)
+            return input.MouseReleased;
+        if (Button == MouseButton.Right)
+            return input.RightReleased;
+        if (Button == MouseButton.Middle)
+            return input.MiddleReleased;
+        return false;
+    }
+}
+
+/// The keys and mouse buttons of the actions of a game: what the player does (run left, jump, pause) is named by an
+/// enum `TAction`, and the game asks for actions instead of keys, so that the keys can change without changing the
+/// game. An action can have several bindings; it is down while any of them is.
+///
+/// ```
+/// enum Action : int32 { Left, Right, Jump }
+///
+/// var controls = InputMap<Action>.Create();
+/// controls.Bind(Action.Left, Key.Left);
+/// controls.Bind(Action.Left, Key.A);
+/// controls.Bind(Action.Jump, Key.Space);
+/// try controls.Apply(text);            // "Jump = Up, W" from a file of the player
+///
+/// var actions = controls.Read(frame.Input);
+/// if (actions.JustPressed(Action.Jump)) ...
+/// ```
+///
+/// Copies of a map share its bindings; [InputMap.Copy] makes one of its own.
+struct InputMap<TAction> where TAction : IEquatable<TAction>, IHashable
+{
+    Dictionary<TAction, List<Binding>> _bindings;
+
+    /// A map without bindings.
+    static InputMap<TAction> Create()
+    {
+        return InputMap<TAction> { _bindings = Dictionary<TAction, List<Binding>>.Create() };
+    }
+
+    /// Adds `key` to the bindings of `action` (nothing happens if it is there already).
+    void Bind(TAction action, Key key)
+    {
+        Bind(action, Binding.OfKey(key));
+    }
+
+    /// Adds the mouse button `button` to the bindings of `action`.
+    void Bind(TAction action, MouseButton button)
+    {
+        Bind(action, Binding.OfButton(button));
+    }
+
+    /// Adds `binding` to the bindings of `action` (nothing happens if it is there already or binds nothing).
+    void Bind(TAction action, Binding binding)
+    {
+        if (binding.IsEmpty())
+            return;
+        var list = _List(action);
+        if (!list.Contains(binding))
+            list.Add(binding);
+    }
+
+    /// Removes `binding` from the bindings of `action`.
+    void Unbind(TAction action, Binding binding)
+    {
+        if (!_bindings.IsCreated() || !_bindings.ContainsKey(action))
+            return;
+        var list = _bindings[action];
+        int index = list.IndexOf(binding);
+        if (index >= 0)
+            list.RemoveAt(index);
+    }
+
+    /// Removes all bindings of `action`.
+    void Clear(TAction action)
+    {
+        if (_bindings.IsCreated() && _bindings.ContainsKey(action))
+            _bindings.Remove(action);
+    }
+
+    /// The bindings of `action`, in the order they were added.
+    Binding[] BindingsOf(TAction action)
+    {
+        var result = List<Binding>.Create();
+        if (_bindings.IsCreated() && _bindings.ContainsKey(action))
+        {
+            foreach (var binding in _bindings[action])
+                result.Add(binding);
+        }
+        return result.ToArray();
+    }
+
+    /// The names of the bindings of `action` joined by `/` (`Left/A`), for a hint on the screen; `-` when it has none.
+    string Describe(TAction action)
+    {
+        var bindings = BindingsOf(action);
+        if (bindings.Length == 0)
+            return "-";
+        var names = new string[bindings.Length];
+        for (var i = 0; i < bindings.Length; i += 1)
+            names[i] = bindings[i].ToString();
+        return string.Join("/", names);
+    }
+
+    /// The actions of `input`: what is down, what went down or up in this frame.
+    Actions<TAction> Read(Input input)
+    {
+        return Actions<TAction> { Map = this, Input = input };
+    }
+
+    /// A map with the same bindings that does not share them with this one (an options menu changes a copy, and
+    /// keeps it only when the player confirms).
+    InputMap<TAction> Copy()
+    {
+        var copy = Create();
+        if (_bindings.IsCreated())
+        {
+            foreach (var entry in _bindings.Entries())
+            {
+                foreach (var binding in entry.Value)
+                    copy.Bind(entry.Key, binding);
+            }
+        }
+        return copy;
+    }
+
+    /// Sets the bindings of the actions that `text` names, one line each: the name of the action, `=`, and the
+    /// names of its keys and buttons separated by commas ([Binding.Parse]). An action with nothing after `=` gets no
+    /// bindings; actions that the text leaves out keep theirs. Empty lines and lines starting with `#` are skipped;
+    /// case does not matter.
+    ///
+    /// ```
+    /// # the keys of the player
+    /// Jump = Space, Up, MouseLeft
+    /// Left = Left, A
+    /// ```
+    /// @error a line without `=`, or an unknown action or key (with its line number); the map then stays as it was.
+    Error<void> Apply(string text)
+    {
+        var parsed = Dictionary<TAction, List<Binding>>.Create();
+        var order = List<TAction>.Create();
+        var lines = text.Split('\n');
+        for (var n = 0; n < lines.Length; n += 1)
+        {
+            var line = lines[n].Trim();
+            if (line.Length == 0 || line[0] == '#')
+                continue;
+            int equals = line.IndexOf('=');
+            if (equals < 0)
+                return error($"line {n + 1}: expected 'action = keys', got '{line}'");
+            var name = line[..equals].Trim();
+            if (_ParseAction(name) is not TAction action)
+                return error($"line {n + 1}: unknown action '{name}'");
+            var list = List<Binding>.Create();
+            var rest = line[equals + 1..].Trim();
+            if (rest.Length > 0)
+            {
+                foreach (var part in rest.Split(','))
+                {
+                    if (Binding.Parse(part) is not Binding binding)
+                        return error($"line {n + 1}: unknown key '{part.Trim()}'");
+                    if (!list.Contains(binding))
+                        list.Add(binding);
+                }
+            }
+            if (!parsed.ContainsKey(action))
+                order.Add(action);
+            parsed[action] = list;
+        }
+        foreach (var action in order)
+        {
+            Clear(action);
+            foreach (var binding in parsed[action])
+                Bind(action, binding);
+        }
+        return;
+    }
+
+    /// All actions with their bindings in the form that [InputMap.Apply] reads, in the order of the enum: for
+    /// saving the keys that the player chose.
+    string ToText()
+    {
+        var sb = StringBuilder.Create();
+        for (var i = 0; i < Enum<TAction>.Count; i += 1)
+        {
+            var bindings = BindingsOf(Enum<TAction>.Values[i]);
+            sb.Append(Enum<TAction>.Names[i]);
+            sb.Append(" =");
+            for (var b = 0; b < bindings.Length; b += 1)
+            {
+                sb.Append(b == 0 ? " " : ", ");
+                sb.Append(bindings[b].ToString());
+            }
+            sb.Append('\n');
+        }
+        return sb.ToString();
+    }
+
+    List<Binding> _List(TAction action)
+    {
+        if (!_bindings.IsCreated())
+            _bindings = Dictionary<TAction, List<Binding>>.Create();
+        if (!_bindings.ContainsKey(action))
+            _bindings[action] = List<Binding>.Create();
+        return _bindings[action];
+    }
+
+    static Optional<TAction> _ParseAction(StringSlice name)
+    {
+        string wanted = name.ToString().ToLower();
+        for (var i = 0; i < Enum<TAction>.Count; i += 1)
+        {
+            if (Enum<TAction>.Names[i].ToLower() == wanted)
+                return Enum<TAction>.Values[i];
+        }
+        return null;
+    }
+}
+
+/// The actions of one frame: an [InputMap] applied to the [Input] of the frame ([InputMap.Read]).
+struct Actions<TAction> where TAction : IEquatable<TAction>, IHashable
+{
+    /// The bindings.
+    InputMap<TAction> Map;
+    /// The input of the frame.
+    Input Input;
+
+    /// Whether any binding of `action` is held down.
+    bool IsDown(TAction action)
+    {
+        foreach (var binding in Map.BindingsOf(action))
+        {
+            if (binding.IsDown(Input))
+                return true;
+        }
+        return false;
+    }
+
+    /// Whether `action` went down in this frame: a binding was pressed while none of them was held before (holding
+    /// Space and then pressing W, both bound to the same jump, does not jump again).
+    bool JustPressed(TAction action)
+    {
+        var bindings = Map.BindingsOf(action);
+        bool pressed = false;
+        foreach (var binding in bindings)
+        {
+            if (binding.WasDown(Input))
+                return false;
+            if (binding.JustPressed(Input))
+                pressed = true;
+        }
+        return pressed;
+    }
+
+    /// Whether `action` went up in this frame: a binding was let go and none is held any more.
+    bool JustReleased(TAction action)
+    {
+        var bindings = Map.BindingsOf(action);
+        bool released = false;
+        foreach (var binding in bindings)
+        {
+            if (binding.IsDown(Input))
+                return false;
+            if (binding.JustReleased(Input))
+                released = true;
+        }
+        return released;
+    }
+
+    /// -1 while only `negative` is down, 1 while only `positive` is, else 0: a direction on one axis (left/right).
+    double Axis(TAction negative, TAction positive)
+    {
+        double value = 0.0;
+        if (IsDown(negative))
+            value -= 1.0;
+        if (IsDown(positive))
+            value += 1.0;
+        return value;
+    }
+
+    /// A direction from four actions, at most 1 long (a diagonal is not faster): x grows to the right, y down.
+    Vector2 Direction(TAction left, TAction right, TAction up, TAction down)
+    {
+        var direction = Vector2.Create(Axis(left, right), Axis(up, down));
+        if (direction.X != 0.0 && direction.Y != 0.0)
+            return direction.Normalized();
+        return direction;
+    }
+}

@@ -1,5 +1,5 @@
-/// The pictures of the Sandbox: the ones of `assets/` (loaded by [Art.Load]), and some made in code (the static
-/// methods).
+/// What the Sandbox loads from `assets/` ([Art.Load]): its pictures, font, level and keys; and some pictures made in
+/// code (the static methods).
 struct Art
 {
     /// The tiles of the platform level, 16 x 16: ground, brick, fence.
@@ -10,16 +10,25 @@ struct Art
     ImageFont Font;
     /// The rows of the platform level.
     string[] Level1;
+    /// The keys of the actions: [DefaultControls], changed by `controls.txt`.
+    InputMap<Action> Controls;
 
     /// Loads the files of `assets`.
     static Error<Art> Load(Assets assets)
     {
+        var controls = DefaultControls();
+        if (assets.Exists("controls.txt"))
+        {
+            if (controls.Apply(try assets.LoadText("controls.txt")) is error e)
+                return error("controls.txt: " + e.Message);
+        }
         return Art
         {
             Tiles = try assets.LoadSheet("tiles.png", 16, 16),
             Player = try assets.LoadSheet("player.png", 16, 16),
             Font = try assets.LoadImageFont("font.png", 8, 10, ImageFont.Ascii, true),
             Level1 = try assets.LoadLines("level1.txt"),
+            Controls = controls,
         };
     }
 
