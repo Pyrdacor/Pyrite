@@ -105,7 +105,7 @@ struct App
     /// Opens the window and calls `Update` and `Draw` of the current screen once a frame, until the window is closed
     /// or a screen calls [Frame.Quit]. `screen` is the first screen; it is replaced in place when a screen switches,
     /// so it holds the last screen after the run.
-    /// @error the window cannot be opened.
+    /// An error when the window cannot be opened.
     static Error<void> Run<T>(AppSettings settings, ref T screen) where T : IScreen<T>
     {
         var opened = Window.Open(settings.Title, settings.Width * settings.Scale, settings.Height * settings.Scale);

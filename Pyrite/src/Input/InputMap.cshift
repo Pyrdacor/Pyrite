@@ -294,7 +294,7 @@ struct InputMap<TAction> where TAction : IEquatable<TAction>, IHashable
     /// Jump = Space, Up, MouseLeft
     /// Left = Left, A
     /// ```
-    /// @error a line without `=`, or an unknown action or key (with its line number); the map then stays as it was.
+    /// An error for a line without `=` or an unknown action or key names the line; the map then stays as it was.
     Error<void> Apply(string text)
     {
         var parsed = Dictionary<TAction, List<Binding>>.Create();
