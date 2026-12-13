@@ -14,56 +14,12 @@
 const int Width = 320;
 const int Height = 180;
 
-/// Where a screen wants to go next.
-enum ScreenChange : int
-{
-    None = 0,
-    Title = 1,
-    Level = 2,
-    Quit = 3,
-}
-
-/// The screens of the game; the current one gets the frames.
-union Screen : IGame { TitleScreen, LevelScreen }
-
-/// The game: passes the frames to the current screen and switches screens when one asks for it.
-struct Sandbox : IGame
-{
-    Screen Current;
-
-    void Update(ref Frame frame)
-    {
-        Current.Update(ref frame);
-        var change = Current switch
-        {
-            TitleScreen title => title.Change,
-            LevelScreen level => level.Change,
-        };
-        switch (change)
-        {
-            case ScreenChange.None:
-                break;
-            case ScreenChange.Title:
-                Current = TitleScreen.Create();
-                break;
-            case ScreenChange.Level:
-                Current = LevelScreen.Create();
-                break;
-            case ScreenChange.Quit:
-                frame.Quit();
-                break;
-        }
-    }
-
-    void Draw(ref Renderer2D renderer)
-    {
-        Current.Draw(ref renderer);
-    }
-}
+/// The screens of the game; the current one gets the frames and switches with `frame.SwitchTo`.
+union Screen : IScreen<Screen> { TitleScreen, LevelScreen }
 
 Error<int> Main()
 {
-    var game = Sandbox { Current = TitleScreen.Create() };
-    try App.Run(AppSettings.Create("Pyrite Sandbox", Width, Height), ref game);
+    Screen screen = TitleScreen.Create();
+    try App.Run(AppSettings.Create("Pyrite Sandbox", Width, Height), ref screen);
     return 0;
 }

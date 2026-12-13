@@ -1,9 +1,8 @@
 /// The title: the name of the game over a ring of turning squares.
-struct TitleScreen : IGame
+struct TitleScreen : IScreen<Screen>
 {
     Scene Scene;
     Handle<Node> Ring;
-    ScreenChange Change;
 
     static TitleScreen Create()
     {
@@ -36,12 +35,12 @@ struct TitleScreen : IGame
         return TitleScreen { Scene = scene, Ring = ring };
     }
 
-    void Update(ref Frame frame)
+    void Update(ref Frame<Screen> frame)
     {
         if (frame.Input.JustPressed(Key.Enter))
-            Change = ScreenChange.Level;
+            frame.SwitchTo(LevelScreen.Create());
         if (frame.Input.JustPressed(Key.Escape))
-            Change = ScreenChange.Quit;
+            frame.Quit();
 
         Scene.Rotate(Ring, 0.4 * frame.DeltaTime);
         foreach (var square in Scene.Children(Ring))

@@ -6,7 +6,7 @@ struct DroppedBox
 }
 
 /// The level: a small solar system and a ship that flies through it, seen by a camera that follows the ship.
-struct LevelScreen : IGame
+struct LevelScreen : IScreen<Screen>
 {
     const double Turn = 3.0;          // radians a second
     const double Thrust = 160.0;      // pixels a second squared
@@ -27,7 +27,6 @@ struct LevelScreen : IGame
     bool CameraTurns;
     double DeltaTime;
     Random Random;
-    ScreenChange Change;
 
     static LevelScreen Create()
     {
@@ -86,14 +85,14 @@ struct LevelScreen : IGame
         return level;
     }
 
-    void Update(ref Frame frame)
+    void Update(ref Frame<Screen> frame)
     {
         var input = frame.Input;
         double dt = frame.DeltaTime;
         DeltaTime = dt;
         if (input.JustPressed(Key.Escape))
         {
-            Change = ScreenChange.Title;
+            frame.SwitchTo(TitleScreen.Create());
             return;
         }
 

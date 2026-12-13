@@ -1,20 +1,39 @@
 namespace Pyrite;
 
-/// A game for [App.Run]: it updates its state once a frame and then draws it.
+/// A screen of a game for [App.Run]: it updates its state once a frame and then draws it. `T` is the type that
+/// holds the screens of the game, so that a screen can switch to another one with [Frame.SwitchTo].
 ///
-/// A game with several scenes (a title, levels, a menu) keeps them in a `union` of its own and passes the calls on to
-/// the current one; see the Sandbox for an example.
-interface IGame
+/// A game with several screens (a title, levels, a menu) lists them in a `union` that implements this interface
+/// with itself as `T`; each screen implements it the same way:
+///
+/// ```
+/// union Screens : IScreen<Screens> { TitleScreen, LevelScreen }
+///
+/// struct TitleScreen : IScreen<Screens>
+/// {
+///     void Update(ref Frame<Screens> frame)
+///     {
+///         if (frame.Input.JustPressed(Key.Enter))
+///             frame.SwitchTo(LevelScreen.Create());
+///     }
+///
+///     void Draw(ref Renderer2D renderer) { ... }
+/// }
+/// ```
+///
+/// A game with a single screen is its own `T`: `struct MyGame : IScreen<MyGame>`.
+interface IScreen<T>
 {
-    /// Advances the game by one frame: reads `frame.Input`, moves things by `frame.DeltaTime`.
-    void Update(ref Frame frame);
+    /// Advances the screen by one frame: reads `frame.Input`, moves things by `frame.DeltaTime`.
+    void Update(ref Frame<T> frame);
 
     /// Draws the current state.
     void Draw(ref Renderer2D renderer);
 }
 
-/// What a game gets in each frame: the input, the time, the size of its picture.
-struct Frame
+/// What a screen gets in each frame: the input, the time, the size of its picture; and how it asks for another
+/// screen or for the end of the game.
+struct Frame<T>
 {
     /// The keyboard and the mouse of this frame.
     Input Input;
@@ -31,7 +50,20 @@ struct Frame
     /// The height of the picture in pixels.
     int Height;
 
+    Optional<T> _next;
     bool _quit;
+
+    /// Makes `screen` the current screen from the next frame on (the current one still draws this frame).
+    void SwitchTo(T screen)
+    {
+        _next = screen;
+    }
+
+    /// The screen that [Frame.SwitchTo] asked for, or `null`.
+    Optional<T> NextScreen()
+    {
+        return _next;
+    }
 
     /// Ends the game after this frame.
     void Quit()
@@ -70,10 +102,11 @@ struct AppSettings
 /// Runs a game in a window.
 struct App
 {
-    /// Opens the window and calls `game.Update` and `game.Draw` once a frame, until the window is closed or the game
-    /// calls [Frame.Quit]. The game is changed in place, so its state can be read after the run.
+    /// Opens the window and calls `Update` and `Draw` of the current screen once a frame, until the window is closed
+    /// or a screen calls [Frame.Quit]. `screen` is the first screen; it is replaced in place when a screen switches,
+    /// so it holds the last screen after the run.
     /// @error the window cannot be opened.
-    static Error<void> Run<T>(AppSettings settings, ref T game) where T : IGame
+    static Error<void> Run<T>(AppSettings settings, ref T screen) where T : IScreen<T>
     {
         var opened = Window.Open(settings.Title, settings.Width * settings.Scale, settings.Height * settings.Scale);
         if (opened is not Window window)
@@ -86,7 +119,7 @@ struct App
         while (window.Update())
         {
             var input = window.Input();
-            var frame = Frame
+            var frame = Frame<T>
             {
                 Input = input,
                 Mouse = window.ToScreen(input),
@@ -96,10 +129,12 @@ struct App
                 Width = settings.Width,
                 Height = settings.Height,
             };
-            game.Update(ref frame);
+            screen.Update(ref frame);
             if (frame.QuitRequested())
                 break;
-            game.Draw(ref renderer);
+            screen.Draw(ref renderer);
+            if (frame.NextScreen() is T next)
+                screen = next;
             window.ShowScaled(renderer.Screen);
             time += frame.DeltaTime;
             number += 1;

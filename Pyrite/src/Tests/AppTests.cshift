@@ -1,0 +1,47 @@
+namespace Pyrite;
+
+union _TestScreens : IScreen<_TestScreens> { _TestMenu, _TestLevel }
+
+struct _TestMenu : IScreen<_TestScreens>
+{
+    int Frames;
+
+    void Update(ref Frame<_TestScreens> frame)
+    {
+        Frames += 1;
+        if (Frames == 2)
+            frame.SwitchTo(_TestLevel { Name = "level 1" });
+    }
+
+    void Draw(ref Renderer2D renderer) { }
+}
+
+struct _TestLevel : IScreen<_TestScreens>
+{
+    string Name;
+
+    void Update(ref Frame<_TestScreens> frame)
+    {
+        frame.Quit();
+    }
+
+    void Draw(ref Renderer2D renderer) { }
+}
+
+test "a screen switches to another one with its frame"
+{
+    _TestScreens screen = _TestMenu { };
+    var frame = new Frame<_TestScreens>();
+    screen.Update(ref frame);
+    Assert.True(frame.NextScreen() == null);
+    screen.Update(ref frame);
+    if (frame.NextScreen() is _TestScreens next)
+        screen = next;
+    if (screen is _TestLevel level)
+        Assert.Equal("level 1", level.Name);
+    else
+        Assert.Fail("the level is the current screen");
+    var last = new Frame<_TestScreens>();
+    screen.Update(ref last);
+    Assert.True(last.QuitRequested());
+}

@@ -23,10 +23,10 @@ cshiftc build Sandbox    # the sample game -> Sandbox/bin/Sandbox.exe
 - `Node.Visual` is a `union`; the zero value (empty) means a group node. An empty union cannot be compared with
   `null`: use a `switch`.
 - The renderer rasterizes rotated/scaled sprites and rectangles itself (`Canvas` only does quarter turns).
-- Screens of a game: a `union` of screen structs inside the game struct, switched by a `ScreenChange` value.
-  A nicer `frame.SwitchTo(next)` with `interface IScreen<T>` needs a compiler newer than 0.57: 0.57 reports
-  "struct 'Menu' contains itself by value" for `struct Menu : IScreen<Screens>` when `union Screens { Menu }`
-  (fixed in CShift on the branch `fix-interface-arg-cycle`, not released yet).
+- Screens of a game: `union Screens : IScreen<Screens> { ... }`, each screen `struct X : IScreen<Screens>`, switching
+  with `frame.SwitchTo(...)` inside `Update(ref Frame<Screens> frame)`; `App.Run(settings, ref screen)`. A
+  single-screen game is `struct MyGame : IScreen<MyGame>`. Needs the CShift fix for interfaces with a union as type
+  argument (branch `fix-interface-arg-cycle`, after 0.58): 0.57 reports "struct ... contains itself by value".
 - Animations: `AnimatedSpriteVisual` keeps its own time; `Scene.Update(dt)` advances every animated node, so a game
   calls it once a frame. `Scene.Play` restarts only when the animation's `Name` differs (or it has finished).
 - Checking what a window program draws without a screen: render screens into `Renderer2D.Screen` from a small

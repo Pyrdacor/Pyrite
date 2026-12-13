@@ -16,6 +16,9 @@ different heights, billboards for objects) is planned on top of the same scenes.
 
 ## Building
 
+Needs a CShift compiler newer than 0.58 (built from CShift master after the fix for interfaces with a union as type
+argument).
+
 ```sh
 cshiftc test Pyrite              # the tests of the library
 cshiftc build Sandbox            # -> Sandbox/bin/Sandbox.exe
@@ -24,12 +27,12 @@ cshiftc build Sandbox            # -> Sandbox/bin/Sandbox.exe
 ## A game in a few lines
 
 ```csharp
-struct MyGame : IGame
+struct MyGame : IScreen<MyGame>
 {
     Scene Scene;
     Handle<Node> Ship;
 
-    void Update(ref Frame frame)
+    void Update(ref Frame<MyGame> frame)
     {
         if (frame.Input.IsDown(Key.Left))
             Scene.Rotate(Ship, -3.0 * frame.DeltaTime);   // the ship's children turn with it
@@ -72,5 +75,7 @@ Error<int> Main()
   ```
 - **Renderer2D**: draws a scene into the picture of the game: sorted by layer, then in the order of the graph.
   Sprites and rectangles can be turned and scaled freely. `renderer.Canvas` draws directly (a HUD).
-- **App / IGame / Frame**: `App.Run` opens the window and calls `Update` and `Draw` of the game once a frame.
-  A game with several screens keeps them in a `union` (see `Sandbox/src/Main.cshift`).
+- **App / IScreen / Frame**: `App.Run` opens the window and calls `Update` and `Draw` of the current screen once a
+  frame. A game with several screens lists them in a union, `union Screens : IScreen<Screens> { Title, Level }`, and
+  a screen switches with `frame.SwitchTo(Level.Create())` (see `Sandbox/src`). This needs a CShift compiler newer than
+  0.58 (0.57 reports "contains itself by value").
