@@ -25,8 +25,8 @@ cshiftc build Sandbox    # the sample game -> Sandbox/bin/Sandbox.exe
 - The renderer rasterizes rotated/scaled sprites and rectangles itself (`Canvas` only does quarter turns).
 - Screens of a game: `union Screens : IScreen<Screens> { ... }`, each screen `struct X : IScreen<Screens>`, switching
   with `frame.SwitchTo(...)` inside `Update(ref Frame<Screens> frame)`; `App.Run(settings, ref screen)`. A
-  single-screen game is `struct MyGame : IScreen<MyGame>`. Needs the CShift fix for interfaces with a union as type
-  argument (branch `fix-interface-arg-cycle`, after 0.58): 0.57 reports "struct ... contains itself by value".
+  single-screen game is `struct MyGame : IScreen<MyGame>`. Needs CShift 0.59 or newer (interfaces with a union as
+  type argument): 0.58 and older report "struct ... contains itself by value".
 - Animations: `AnimatedSpriteVisual` keeps its own time; `Scene.Update(dt)` advances every animated node, so a game
   calls it once a frame. `Scene.Play` restarts only when the animation's `Name` differs (or it has finished).
 - Checking what a window program draws without a screen: render screens into `Renderer2D.Screen` from a small
