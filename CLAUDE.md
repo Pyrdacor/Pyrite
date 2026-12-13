@@ -11,7 +11,12 @@ The compiler is `C:\Users\Robert\source\repos\Tools\cshiftc.exe` (not on PATH).
 cshiftc check Pyrite     # fast type check
 cshiftc test Pyrite      # library tests (test blocks in Pyrite/src/Tests)
 cshiftc build Sandbox    # the sample game -> Sandbox/bin/Sandbox.exe
+cd site && CSHIFTC=<cshiftc> npm run build   # the documentation site -> site/dist (see site/README.md)
 ```
+
+The site (`site/`) is published to GitHub Pages by `.github/workflows/pages.yml` on a push to main. Its guide pages
+(`site/src/content/docs/guide`) are written by hand: update them when an API they show changes; the API reference is
+generated from the `///` comments (`cshiftc doc` rejects `@error` with free text: it needs an error enum value).
 
 ## Decisions
 

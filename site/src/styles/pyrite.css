@@ -1,0 +1,37 @@
+/* Pyrite: a warm gold as the accent (the color of the mineral). */
+:root {
+    --sl-color-accent-low: #3a2a08;
+    --sl-color-accent: #d4a017;
+    --sl-color-accent-high: #f7dc8a;
+}
+:root[data-theme="light"] {
+    --sl-color-accent-low: #f7e7b4;
+    --sl-color-accent: #9a7000;
+    --sl-color-accent-high: #4a3600;
+}
+
+/* Screenshots are small pixel pictures: scale them up sharply. */
+.px {
+    image-rendering: pixelated;
+    width: 100%;
+    max-width: 640px;
+    border-radius: 0.25rem;
+}
+.shots {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 1rem;
+}
+.shots figure {
+    margin: 0;
+}
+.shots figcaption {
+    font-size: var(--sl-text-sm);
+    color: var(--sl-color-gray-3);
+}
+
+/* The kind of a declaration above its signature, and its place in the source. */
+.py-kind {
+    color: var(--sl-color-gray-3);
+    font-size: var(--sl-text-sm);
+}

@@ -5,6 +5,8 @@ library (window, input, canvas, images) and adds scenes with a scene graph, 2D t
 from their parents, a camera, tile maps with collisions, assets from files (or embedded in the program), image fonts,
 input actions that the player can rebind, and a game loop.
 
+**Documentation:** [pyrdacor.github.io/Pyrite](https://pyrdacor.github.io/Pyrite/) — a guide and the API reference.
+
 2D comes first; a 3D renderer in the style of the early 90s (rays cast through a map with floors and ceilings of
 different heights, billboards for objects) is planned on top of the same scenes.
 
@@ -14,6 +16,7 @@ different heights, billboards for objects) is planned on top of the same scenes.
 |---|---|
 | `Pyrite/` | the library (`namespace Pyrite;`), with its tests |
 | `Sandbox/` | a small game that uses the library: a title screen, a solar system with a ship, a platform level |
+| `site/` | the documentation website (Astro Starlight), published on GitHub Pages by `.github/workflows/pages.yml` |
 
 ## Building
 

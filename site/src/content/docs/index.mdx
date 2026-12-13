@@ -1,0 +1,60 @@
+---
+title: Pyrite
+description: A 2D game framework for CShift — scenes, sprites, tile maps, input actions and assets.
+template: splash
+hero:
+  tagline: A 2D game framework for CShift. Scenes with a scene graph, sprites that turn and scale, tile maps with collisions, input actions and assets — in a few hundred lines of your own game code.
+  actions:
+    - text: Get started
+      link: guide/getting-started/
+      icon: right-arrow
+    - text: API reference
+      link: reference/
+      variant: minimal
+---
+
+import { Card, CardGrid } from "@astrojs/starlight/components";
+
+<div class="shots">
+  <figure>
+    <img class="px" src="images/title.png" alt="The title screen of the Sandbox: the word PYRITE in a golden pixel font over a ring of colored squares" />
+    <figcaption>Image fonts that turn and scale with their node</figcaption>
+  </figure>
+  <figure>
+    <img class="px" src="images/platforms.png" alt="A platform level: a player jumping over a pit between grass and brick tiles, coins to collect" />
+    <figcaption>Tile maps, collisions and animated sprites</figcaption>
+  </figure>
+  <figure>
+    <img class="px" src="images/space.png" alt="A small ship among stars, with a HUD that lists its keys" />
+    <figcaption>A camera that follows, zooms and turns</figcaption>
+  </figure>
+</div>
+
+## What is in it
+
+<CardGrid>
+  <Card title="Scene graph" icon="puzzle">
+    Nodes with a position, rotation and scale relative to their parent: turn a ship, and its turret and flame turn
+    with it. Layers, groups, finding nodes by name.
+  </Card>
+  <Card title="Its own rasterizer" icon="seti:image">
+    Sprites, rectangles, text and tile maps drawn with any rotation and scale, sharp pixels, tinted, mirrored.
+  </Card>
+  <Card title="Tile maps" icon="seti:grunt">
+    Levels from rows of text, solid tiles, and box movement that slides along walls and floors and never tunnels
+    through a thin wall.
+  </Card>
+  <Card title="Input actions" icon="setting">
+    The game asks for "jump", not for the space bar. Keys and mouse buttons per action, rebindable from a text file.
+  </Card>
+  <Card title="Assets" icon="document">
+    Images, sprite sheets, fonts and text from a folder or embedded in the executable — one file to ship.
+  </Card>
+  <Card title="Screens" icon="list-format">
+    A title, levels and menus as screens of one union; a screen switches to the next with `frame.SwitchTo`.
+  </Card>
+</CardGrid>
+
+Pyrite is written in [CShift](https://github.com/Robert-Schneckenhaus/CShift), a C#-like language that compiles to
+native code: structs only, automatic reference counting, no exceptions. It runs on Windows and Linux. A 3D renderer in
+the style of the early 90s and sound are planned.

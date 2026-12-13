@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- a cube of pyrite: three faces of gold -->
+  <path d="M16 2 29 9 16 16 3 9Z" fill="#f7dc8a"/>
+  <path d="M3 9 16 16 16 30 3 23Z" fill="#d4a017"/>
+  <path d="M29 9 16 16 16 30 29 23Z" fill="#9a7000"/>
+</svg>

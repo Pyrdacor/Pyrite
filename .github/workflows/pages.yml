@@ -1,0 +1,92 @@
+# The website (site/, see site/README.md): the guide and the API reference, made from the doc comments of Pyrite/src by
+# 'cshiftc doc'. A push to main publishes it on GitHub Pages, and so does a manual run; a pull request only builds it,
+# as a check.
+#
+# GitHub Pages must be set to deploy from GitHub Actions once (Settings > Pages > Build and deployment > Source).
+
+name: pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "Pyrite/src/**"
+      - ".github/workflows/pages.yml"
+  pull_request:
+    paths:
+      - "site/**"
+      - "Pyrite/src/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+env:
+  # the CShift release whose 'cshiftc doc' writes the reference (Pyrite needs 0.59 or newer)
+  CSHIFT_VERSION: "0.59"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.event_name == 'pull_request' && github.ref || 'publish' }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build the site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Download cshiftc ${{ env.CSHIFT_VERSION }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/cshift"
+          curl -sSfL -o "$RUNNER_TEMP/cshift/cshiftc" \
+            "https://github.com/Robert-Schneckenhaus/CShift/releases/download/v$CSHIFT_VERSION/cshift-$CSHIFT_VERSION-linux-x64-standalone"
+          chmod +x "$RUNNER_TEMP/cshift/cshiftc"
+          "$RUNNER_TEMP/cshift/cshiftc" --version
+          echo "CSHIFTC=$RUNNER_TEMP/cshift/cshiftc" >> "$GITHUB_ENV"
+
+      # the address of the site (https://<owner>.github.io/<repository>/); a pull request builds with the default
+      - name: Configure GitHub Pages
+        id: pages
+        if: github.event_name != 'pull_request'
+        uses: actions/configure-pages@v5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+
+      - name: Build
+        working-directory: site
+        env:
+          SITE_URL: ${{ steps.pages.outputs.origin || 'https://pyrdacor.github.io' }}
+          SITE_BASE: ${{ steps.pages.outputs.base_path || '/Pyrite' }}
+          SITE_REPO: ${{ github.server_url }}/${{ github.repository }}
+          SITE_BRANCH: ${{ github.event_name == 'pull_request' && github.head_ref || github.ref_name }}
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Upload the site
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site/dist
+
+  deploy:
+    name: Publish on GitHub Pages
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
