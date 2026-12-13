@@ -1,0 +1,114 @@
+namespace Pyrite;
+
+/// A rectangle with `double` coordinates and sides parallel to the axes: the shape of a body for collisions (with
+/// other boxes, or with a [TileMap]). It covers `X` to `X + Width` and `Y` to `Y + Height`; boxes that only touch do
+/// not overlap.
+struct Box
+{
+    /// The left side.
+    double X;
+    /// The top side.
+    double Y;
+    /// The width.
+    double Width;
+    /// The height.
+    double Height;
+
+    /// A box with its top left corner at `x`, `y`.
+    static Box Create(double x, double y, double width, double height)
+    {
+        return Box { X = x, Y = y, Width = width, Height = height };
+    }
+
+    /// A box of `width` x `height` with its middle at `center`.
+    static Box Centered(Vector2 center, double width, double height)
+    {
+        return Box { X = center.X - width / 2.0, Y = center.Y - height / 2.0, Width = width, Height = height };
+    }
+
+    /// The right side.
+    double Right()
+    {
+        return X + Width;
+    }
+
+    /// The bottom side.
+    double Bottom()
+    {
+        return Y + Height;
+    }
+
+    /// The top left corner.
+    Vector2 Position()
+    {
+        return Vector2.Create(X, Y);
+    }
+
+    /// The middle.
+    Vector2 Center()
+    {
+        return Vector2.Create(X + Width / 2.0, Y + Height / 2.0);
+    }
+
+    /// Whether the box covers no area.
+    bool IsEmpty()
+    {
+        return Width <= 0.0 || Height <= 0.0;
+    }
+
+    /// This box, moved by `dx`, `dy`.
+    Box Offset(double dx, double dy)
+    {
+        return Box { X = X + dx, Y = Y + dy, Width = Width, Height = Height };
+    }
+
+    /// This box, moved by `delta`.
+    Box Offset(Vector2 delta)
+    {
+        return Offset(delta.X, delta.Y);
+    }
+
+    /// This box, grown by `amount` on every side (shrunk for a negative `amount`).
+    Box Inflate(double amount)
+    {
+        return Box { X = X - amount, Y = Y - amount, Width = Width + 2.0 * amount, Height = Height + 2.0 * amount };
+    }
+
+    /// Whether `point` lies inside (the left and top sides belong to the box, the right and bottom ones do not).
+    bool Contains(Vector2 point)
+    {
+        return point.X >= X && point.X < Right() && point.Y >= Y && point.Y < Bottom();
+    }
+
+    /// Whether the boxes overlap (touching is not enough).
+    bool Intersects(Box other)
+    {
+        return X < other.Right() && other.X < Right() && Y < other.Bottom() && other.Y < Bottom();
+    }
+
+    /// The area that both boxes cover (empty if they do not overlap).
+    Box Intersect(Box other)
+    {
+        double left = Math.Max(X, other.X);
+        double top = Math.Max(Y, other.Y);
+        double right = Math.Min(Right(), other.Right());
+        double bottom = Math.Min(Bottom(), other.Bottom());
+        if (right <= left || bottom <= top)
+            return Box { X = left, Y = top };
+        return Box { X = left, Y = top, Width = right - left, Height = bottom - top };
+    }
+
+    /// The smallest box that covers both.
+    Box Union(Box other)
+    {
+        double left = Math.Min(X, other.X);
+        double top = Math.Min(Y, other.Y);
+        return Box { X = left, Y = top, Width = Math.Max(Right(), other.Right()) - left, Height = Math.Max(Bottom(), other.Bottom()) - top };
+    }
+
+    /// The text `Box(x, y, width x height)`.
+    string ToString()
+    {
+        return $"Box({X}, {Y}, {Width} x {Height})";
+    }
+}

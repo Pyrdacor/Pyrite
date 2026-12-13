@@ -2,7 +2,7 @@
 
 A game framework for [CShift](https://github.com/Robert-Schneckenhaus/CShift). It builds on CShift's standard
 library (window, input, canvas, images) and adds scenes with a scene graph, 2D transformations that children inherit
-from their parents, a camera, and a game loop.
+from their parents, a camera, tile maps with collisions, and a game loop.
 
 2D comes first; a 3D renderer in the style of the early 90s (rays cast through a map with floors and ceilings of
 different heights, billboards for objects) is planned on top of the same scenes.
@@ -12,12 +12,11 @@ different heights, billboards for objects) is planned on top of the same scenes.
 | Folder | What |
 |---|---|
 | `Pyrite/` | the library (`namespace Pyrite;`), with its tests |
-| `Sandbox/` | a small game that uses the library: a title screen and a level |
+| `Sandbox/` | a small game that uses the library: a title screen, a solar system with a ship, a platform level |
 
 ## Building
 
-Needs a CShift compiler newer than 0.58 (built from CShift master after the fix for interfaces with a union as type
-argument).
+Needs CShift 0.59 or newer.
 
 ```sh
 cshiftc test Pyrite              # the tests of the library
@@ -62,7 +61,7 @@ Error<int> Main()
 - **Scene**: a graph of nodes under one root, a `Camera2D` and a background color. Nodes are kept in a `SlotMap`
   and reached by `Handle<Node>`; a handle of a removed node is recognised as stale.
 - **Node**: a `Transform2D` (position, rotation, scale) relative to its parent, a `Visual` (sprite, animated sprite,
-  rectangle, circle, text or nothing), a layer and a hidden flag. Nodes are values: change them through the scene
+  rectangle, circle, text, tile map or nothing), a layer and a hidden flag. Nodes are values: change them through the scene
   (`SetPosition`, `Rotate`, `SetScale`, ...) or with `Get`/`Set`.
 - **Animations**: an `AnimatedSpriteVisual` plays a `SpriteAnimation` (frames of a `SpriteSheet`, looping or once).
   `scene.Update(frame.DeltaTime)` advances all of them; `scene.Play(node, walk)` switches (an animation of the same
@@ -73,9 +72,23 @@ Error<int> Main()
   var walk = SpriteAnimation.Looping("walk", SpriteAnimation.Range(0, 4), 8.0);
   var hero = scene.Add(Node.Animated("hero", sheet, walk).At(40.0, 80.0));
   ```
+- **TileMap**: a grid of tiles from a `SpriteSheet` (0 = empty, tile `n` = frame `n - 1`), made from rows of text
+  with a legend; some tile numbers are solid. A node shows it (`Node.Tiles`), and `map.Move(box, delta)` moves a
+  `Box` (a rectangle with `double` coordinates) until it meets a solid cell: across, then up or down, so bodies slide
+  along walls and floors, and a fast one cannot pass through a thin wall. `map.StandsOn(box)` tells whether a body
+  can jump; `box.Intersects(other)` is the collision of two bodies. `camera.KeepInside(map.Bounds(), w, h)` keeps
+  the view inside the level.
+
+  ```csharp
+  var map = TileMap.FromRows(["#......#", "#..==..#", "########"], ".#=", tiles);
+  map.SetSolid(1, true);                        // '#'
+  scene.Add(Node.Tiles("level", map));
+  var move = map.Move(player, velocity.Scale(dt));
+  player = move.Box;
+  if (move.HitBottom) velocity.Y = 0.0;
+  ```
 - **Renderer2D**: draws a scene into the picture of the game: sorted by layer, then in the order of the graph.
   Sprites and rectangles can be turned and scaled freely. `renderer.Canvas` draws directly (a HUD).
 - **App / IScreen / Frame**: `App.Run` opens the window and calls `Update` and `Draw` of the current screen once a
   frame. A game with several screens lists them in a union, `union Screens : IScreen<Screens> { Title, Level }`, and
-  a screen switches with `frame.SwitchTo(Level.Create())` (see `Sandbox/src`). This needs a CShift compiler newer than
-  0.58 (0.57 reports "contains itself by value").
+  a screen switches with `frame.SwitchTo(Level.Create())` (see `Sandbox/src`).

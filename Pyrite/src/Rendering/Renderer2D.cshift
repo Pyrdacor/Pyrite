@@ -148,7 +148,88 @@ struct Renderer2D
         }
     }
 
+    /// Draws the cells of `map` that the screen shows, with the transformation `matrix` (from the pixels of the map to
+    /// the screen).
+    void DrawTileMap(const ref TileMap map, Matrix2D matrix)
+    {
+        if (map.Columns == 0 || map.Rows == 0)
+            return;
+        if (matrix.Inverse() is not Matrix2D inverse)
+            return;
+        var sheet = map.Tiles;
+        int tw = map.TileWidth;
+        int th = map.TileHeight;
+        if (matrix.IsTranslationOnly())
+        {
+            // whole tiles, copied row by row; one rounded offset for all, so no gaps open between them
+            int ox = (int)Math.Ceiling(matrix.Tx - 0.5);
+            int oy = (int)Math.Ceiling(matrix.Ty - 0.5);
+            var clip = Canvas.Clip;
+            int c0 = Math.Max(_FloorDiv(clip.X - ox, tw), 0);
+            int c1 = Math.Min(_FloorDiv(clip.Right() - 1 - ox, tw), map.Columns - 1);
+            int r0 = Math.Max(_FloorDiv(clip.Y - oy, th), 0);
+            int r1 = Math.Min(_FloorDiv(clip.Bottom() - 1 - oy, th), map.Rows - 1);
+            for (var r = r0; r <= r1; r += 1)
+            {
+                for (var c = c0; c <= c1; c += 1)
+                {
+                    int tile = map.Get(c, r);
+                    if (tile > 0)
+                        Canvas.DrawImage(sheet.Image, sheet.Frame(tile - 1), ox + c * tw, oy + r * th);
+                }
+            }
+            return;
+        }
+
+        // turned or scaled: every screen pixel looks up its cell and the pixel of the tile
+        var area = _Bounds(matrix, (double)map.Width(), (double)map.Height());
+        if (area.IsEmpty())
+            return;
+        var frames = new Rect[sheet.Count()];
+        for (var i = 0; i < frames.Length; i += 1)
+            frames[i] = sheet.Frame(i);
+        var pixels = Screen.Pixels;
+        var texels = sheet.Image.Pixels;
+        int screenWidth = Screen.Width;
+        int imageWidth = sheet.Image.Width;
+        double w = (double)map.Width();
+        double h = (double)map.Height();
+        for (var y = area.Y; y < area.Bottom(); y += 1)
+        {
+            double px = (double)area.X + 0.5;
+            double py = (double)y + 0.5;
+            double u = inverse.A * px + inverse.C * py + inverse.Tx;
+            double v = inverse.B * px + inverse.D * py + inverse.Ty;
+            int row = y * screenWidth;
+            for (var x = area.X; x < area.Right(); x += 1)
+            {
+                if (u >= 0.0 && u < w && v >= 0.0 && v < h)
+                {
+                    int mu = (int)u;
+                    int mv = (int)v;
+                    int tile = map.Get(mu / tw, mv / th);
+                    if (tile > 0 && tile <= frames.Length)
+                    {
+                        var frame = frames[tile - 1];
+                        _BlendPixel(pixels, row + x, texels[(frame.Y + mv % th) * imageWidth + frame.X + mu % tw]);
+                    }
+                }
+                u += inverse.A;
+                v += inverse.B;
+            }
+        }
+    }
+
     // ---- internals ----
+
+    // rounds down also for negative numbers
+    static int _FloorDiv(int a, int b)
+    {
+        int q = a / b;
+        if (a % b != 0 && (a < 0) != (b < 0))
+            q -= 1;
+        return q;
+    }
 
     // walks the graph below 'node' and gathers the shown nodes with their matrices (world to screen included)
     void _Collect(const ref Scene scene, Handle<Node> node, Matrix2D parentMatrix, int parentLayer)
@@ -178,6 +259,7 @@ struct Renderer2D
             case RectVisual r: return true;
             case CircleVisual c: return true;
             case TextVisual t: return true;
+            case TileMapVisual m: return true;
         }
         return false;
     }
@@ -204,6 +286,9 @@ struct Renderer2D
             case TextVisual text:
                 var p = matrix.Offset().ToPoint();
                 Canvas.Text(text.Font, p.X, p.Y, text.Text, text.Color);
+                break;
+            case TileMapVisual tiles:
+                DrawTileMap(tiles.Map, matrix);
                 break;
         }
     }

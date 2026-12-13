@@ -29,6 +29,9 @@ cshiftc build Sandbox    # the sample game -> Sandbox/bin/Sandbox.exe
   type argument): 0.58 and older report "struct ... contains itself by value".
 - Animations: `AnimatedSpriteVisual` keeps its own time; `Scene.Update(dt)` advances every animated node, so a game
   calls it once a frame. `Scene.Play` restarts only when the animation's `Name` differs (or it has finished).
+- Tile maps: positions are in the map's pixels (a map node at the origin makes them world positions). `TileMap.Move`
+  moves across first, then vertically, scans every cell on the way, and treats positions within a millionth of a cell
+  of an edge as on it (rounding after a collision must not let a box sink into a wall). Copies of a map share cells.
 - Checking what a window program draws without a screen: render screens into `Renderer2D.Screen` from a small
   program and `Image.Save` them as PNG (a scratch project can list single source files of the Sandbox).
 

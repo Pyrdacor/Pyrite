@@ -1,7 +1,7 @@
 namespace Pyrite;
 
 /// What a node shows: one of the visuals below, or nothing (the zero value: a node that only groups its children).
-union Visual { SpriteVisual, AnimatedSpriteVisual, RectVisual, CircleVisual, TextVisual }
+union Visual { SpriteVisual, AnimatedSpriteVisual, RectVisual, CircleVisual, TextVisual, TileMapVisual }
 
 /// A part of an image, turned, scaled and mirrored with its node.
 struct SpriteVisual
@@ -71,4 +71,11 @@ struct TextVisual
     Font Font;
     /// The color of the letters.
     Color Color;
+}
+
+/// A [TileMap], its top left corner at the node's position; it moves, turns and scales with its node.
+struct TileMapVisual
+{
+    /// The map (it shares its cells with the game's copy, so changes to them show).
+    TileMap Map;
 }

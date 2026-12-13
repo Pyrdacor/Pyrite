@@ -1,0 +1,336 @@
+namespace Pyrite;
+
+/// A grid of tiles from a tile set: the walls, floors and platforms of a level, drawn by a node with a
+/// [TileMapVisual] (`Node.Tiles`) and solid for the boxes that [TileMap.Move] moves through it.
+///
+/// A cell holds a tile number: 0 is empty, tile `n` shows frame `n - 1` of `Tiles`. Which tiles are solid is set per
+/// tile number ([TileMap.SetSolid]). Positions are in the pixels of the map, its top left corner at (0, 0): a map
+/// node at the world's origin (the default) makes them world positions.
+///
+/// Like a `List`, a map shares its cells with its copies, so the copy in a node shows what the game changes with
+/// [TileMap.Set].
+///
+/// ```
+/// var map = TileMap.FromRows(["#....#", "#.==.#", "######"], ".#=", tiles);
+/// map.SetSolid(1, true);   // '#'
+/// var move = map.Move(player, velocity.Scale(dt));
+/// player = move.Box;
+/// if (move.HitBottom) velocity.Y = 0.0;
+/// ```
+struct TileMap
+{
+    /// The tile set: tile `n` shows frame `n - 1`.
+    SpriteSheet Tiles;
+    /// The number of cells across.
+    int Columns;
+    /// The number of cells down.
+    int Rows;
+    /// The width of a cell in pixels (the frame width of the tile set).
+    int TileWidth;
+    /// The height of a cell in pixels (the frame height of the tile set).
+    int TileHeight;
+    /// Whether the cells outside of the map are solid (a closed level); otherwise they are empty.
+    bool SolidOutside;
+
+    int[] _cells;
+    bool[] _solid; // by tile number
+
+    // a share of a cell that counts as "exactly on the edge" (positions computed from edges are off by rounding)
+    const double _Epsilon = 0.000001;
+
+    /// An empty map of `columns` x `rows` cells with the tiles of `tiles` (its frame size is the cell size).
+    static TileMap Create(int columns, int rows, SpriteSheet tiles)
+    {
+        int c = Math.Max(columns, 0);
+        int r = Math.Max(rows, 0);
+        return TileMap
+        {
+            Tiles = tiles,
+            Columns = c,
+            Rows = r,
+            TileWidth = tiles.FrameWidth,
+            TileHeight = tiles.FrameHeight,
+            _cells = new int[c * r],
+            _solid = new bool[tiles.Count() + 1],
+        };
+    }
+
+    /// A map from rows of text, one letter a cell: the letter at position `n` of `legend` is tile `n`, so the first
+    /// letter of `legend` is an empty cell (any letter that is not in `legend` is empty too). The map is as wide as the
+    /// longest row.
+    static TileMap FromRows(string[] rows, string legend, SpriteSheet tiles)
+    {
+        int columns = 0;
+        foreach (var row in rows)
+            columns = Math.Max(columns, row.Length);
+        var map = Create(columns, rows.Length, tiles);
+        for (var y = 0; y < rows.Length; y += 1)
+        {
+            for (var x = 0; x < rows[y].Length; x += 1)
+            {
+                int tile = legend.IndexOf(rows[y][x]);
+                if (tile > 0)
+                    map._cells[y * columns + x] = tile;
+            }
+        }
+        return map;
+    }
+
+    /// The width of the map in pixels.
+    int Width()
+    {
+        return Columns * TileWidth;
+    }
+
+    /// The height of the map in pixels.
+    int Height()
+    {
+        return Rows * TileHeight;
+    }
+
+    /// The area of the map in its pixels.
+    Box Bounds()
+    {
+        return Box.Create(0.0, 0.0, (double)Width(), (double)Height());
+    }
+
+    /// Whether the cell `column`, `row` is part of the map.
+    bool IsInside(int column, int row)
+    {
+        return column >= 0 && column < Columns && row >= 0 && row < Rows;
+    }
+
+    /// The tile of the cell `column`, `row` (0 outside of the map).
+    int Get(int column, int row)
+    {
+        if (!IsInside(column, row))
+            return 0;
+        return _cells[row * Columns + column];
+    }
+
+    /// Puts `tile` into the cell `column`, `row` (0 empties it); a cell outside of the map is ignored.
+    void Set(int column, int row, int tile)
+    {
+        if (IsInside(column, row))
+            _cells[row * Columns + column] = Math.Max(tile, 0);
+    }
+
+    /// Makes the tile number `tile` solid or not, in every cell that holds it.
+    void SetSolid(int tile, bool solid)
+    {
+        if (tile <= 0)
+            return;
+        if (tile >= _solid.Length)
+        {
+            var grown = new bool[tile + 1];
+            for (var i = 0; i < _solid.Length; i += 1)
+                grown[i] = _solid[i];
+            _solid = grown;
+        }
+        _solid[tile] = solid;
+    }
+
+    /// Whether the tile number `tile` is solid.
+    bool IsSolidTile(int tile)
+    {
+        return tile > 0 && tile < _solid.Length && _solid[tile];
+    }
+
+    /// Whether the cell `column`, `row` is solid (outside of the map: `SolidOutside`).
+    bool IsSolid(int column, int row)
+    {
+        if (!IsInside(column, row))
+            return SolidOutside;
+        return IsSolidTile(_cells[row * Columns + column]);
+    }
+
+    /// The column at the position `x` (also outside of the map: negative, or `Columns` and more).
+    int ColumnAt(double x)
+    {
+        return (int)Math.Floor(x / (double)TileWidth);
+    }
+
+    /// The row at the position `y` (also outside of the map).
+    int RowAt(double y)
+    {
+        return (int)Math.Floor(y / (double)TileHeight);
+    }
+
+    /// The area of the cell `column`, `row`.
+    Box CellBounds(int column, int row)
+    {
+        return Box.Create((double)(column * TileWidth), (double)(row * TileHeight), (double)TileWidth, (double)TileHeight);
+    }
+
+    /// Whether the cell at `point` is solid.
+    bool IsSolidAt(Vector2 point)
+    {
+        return IsSolid(ColumnAt(point.X), RowAt(point.Y));
+    }
+
+    /// Whether `box` overlaps a solid cell (touching one is not enough).
+    bool Overlaps(Box box)
+    {
+        int c0 = _FirstCell(box.X, TileWidth);
+        int c1 = _LastCell(box.Right(), TileWidth);
+        int r0 = _FirstCell(box.Y, TileHeight);
+        int r1 = _LastCell(box.Bottom(), TileHeight);
+        for (var r = r0; r <= r1; r += 1)
+        {
+            if (_SolidInRow(r, c0, c1))
+                return true;
+        }
+        return false;
+    }
+
+    /// Whether `box` stands on a solid cell: its bottom side lies on the top of one.
+    bool StandsOn(Box box)
+    {
+        double rows = box.Bottom() / (double)TileHeight;
+        double row = Math.Round(rows);
+        if (Math.Abs(rows - row) > _Epsilon)
+            return false;
+        return _SolidInRow((int)row, _FirstCell(box.X, TileWidth), _LastCell(box.Right(), TileWidth));
+    }
+
+    /// Moves `box` by `delta` until it meets a solid cell: first across, then up or down, so that a body slides
+    /// along walls and floors. Every cell on the way counts, also for a large `delta` (nothing passes through a
+    /// thin wall). A box that already overlaps solid cells can move out of them, but not further in.
+    TileMove Move(Box box, Vector2 delta)
+    {
+        var result = TileMove { Box = box };
+        _MoveAcross(ref result, delta.X);
+        _MoveDown(ref result, delta.Y);
+        return result;
+    }
+
+    // ---- internals ----
+
+    void _MoveAcross(ref TileMove move, double dx)
+    {
+        var box = move.Box;
+        int r0 = _FirstCell(box.Y, TileHeight);
+        int r1 = _LastCell(box.Bottom(), TileHeight);
+        double tw = (double)TileWidth;
+        if (dx > 0.0)
+        {
+            // the columns that the right side enters, up to the first one outside of the map
+            int first = _LastCell(box.Right(), TileWidth) + 1;
+            int last = Math.Min(_LastCell(box.Right() + dx, TileWidth), Math.Max(Columns, first));
+            for (var c = first; c <= last; c += 1)
+            {
+                if (_SolidInColumn(c, r0, r1))
+                {
+                    move.Box.X = (double)c * tw - box.Width;
+                    move.HitRight = true;
+                    return;
+                }
+            }
+        }
+        else if (dx < 0.0)
+        {
+            int first = _FirstCell(box.X, TileWidth) - 1;
+            int last = Math.Max(_FirstCell(box.X + dx, TileWidth), Math.Min(-1, first));
+            for (var c = first; c >= last; c -= 1)
+            {
+                if (_SolidInColumn(c, r0, r1))
+                {
+                    move.Box.X = (double)(c + 1) * tw;
+                    move.HitLeft = true;
+                    return;
+                }
+            }
+        }
+        move.Box.X = box.X + dx;
+    }
+
+    void _MoveDown(ref TileMove move, double dy)
+    {
+        var box = move.Box;
+        int c0 = _FirstCell(box.X, TileWidth);
+        int c1 = _LastCell(box.Right(), TileWidth);
+        double th = (double)TileHeight;
+        if (dy > 0.0)
+        {
+            int first = _LastCell(box.Bottom(), TileHeight) + 1;
+            int last = Math.Min(_LastCell(box.Bottom() + dy, TileHeight), Math.Max(Rows, first));
+            for (var r = first; r <= last; r += 1)
+            {
+                if (_SolidInRow(r, c0, c1))
+                {
+                    move.Box.Y = (double)r * th - box.Height;
+                    move.HitBottom = true;
+                    return;
+                }
+            }
+        }
+        else if (dy < 0.0)
+        {
+            int first = _FirstCell(box.Y, TileHeight) - 1;
+            int last = Math.Max(_FirstCell(box.Y + dy, TileHeight), Math.Min(-1, first));
+            for (var r = first; r >= last; r -= 1)
+            {
+                if (_SolidInRow(r, c0, c1))
+                {
+                    move.Box.Y = (double)(r + 1) * th;
+                    move.HitTop = true;
+                    return;
+                }
+            }
+        }
+        move.Box.Y = box.Y + dy;
+    }
+
+    bool _SolidInColumn(int column, int r0, int r1)
+    {
+        for (var r = r0; r <= r1; r += 1)
+        {
+            if (IsSolid(column, r))
+                return true;
+        }
+        return false;
+    }
+
+    bool _SolidInRow(int row, int c0, int c1)
+    {
+        for (var c = c0; c <= c1; c += 1)
+        {
+            if (IsSolid(c, row))
+                return true;
+        }
+        return false;
+    }
+
+    // the first cell that the span starting at 'start' overlaps (a start just below an edge counts as on it)
+    static int _FirstCell(double start, int size)
+    {
+        return (int)Math.Floor(start / (double)size + _Epsilon);
+    }
+
+    // the last cell that the span ending at 'end' overlaps (an end just past an edge counts as on it)
+    static int _LastCell(double end, int size)
+    {
+        return (int)Math.Ceiling(end / (double)size - _Epsilon) - 1;
+    }
+}
+
+/// Where [TileMap.Move] took a box, and which sides met a solid cell.
+struct TileMove
+{
+    /// The box at its new place.
+    Box Box;
+    /// The left side met a wall.
+    bool HitLeft;
+    /// The right side met a wall.
+    bool HitRight;
+    /// The top met a ceiling.
+    bool HitTop;
+    /// The bottom met a floor.
+    bool HitBottom;
+
+    /// Whether any side met a solid cell.
+    bool Hit()
+    {
+        return HitLeft || HitRight || HitTop || HitBottom;
+    }
+}

@@ -1,0 +1,170 @@
+namespace Pyrite;
+
+// 8 x 8 tiles: frame 0 red ('#', solid), frame 1 blue ('=', not solid)
+TileMap _Level(string[] rows)
+{
+    var image = Image.Create(16, 8);
+    var canvas = Canvas.Create(image);
+    canvas.FillRect(Rect.Create(0, 0, 8, 8), Color.Red());
+    canvas.FillRect(Rect.Create(8, 0, 8, 8), Color.Blue());
+    var map = TileMap.FromRows(rows, ".#=", SpriteSheet.Create(image, 8, 8));
+    map.SetSolid(1, true);
+    return map;
+}
+
+// a room of 6 x 5 cells (48 x 40 pixels) with walls, a floor and a pillar
+TileMap _Room()
+{
+    return _Level(
+    [
+        "######",
+        "#....#",
+        "#..=.#",
+        "#.#..#",
+        "######",
+    ]);
+}
+
+test "a map from rows has the tiles of the legend"
+{
+    var map = _Room();
+    Assert.Equal(6, map.Columns);
+    Assert.Equal(5, map.Rows);
+    Assert.Equal(48, map.Width());
+    Assert.Equal(1, map.Get(0, 0));
+    Assert.Equal(0, map.Get(1, 1));
+    Assert.Equal(2, map.Get(3, 2));
+    Assert.Equal(0, map.Get(-1, 0));
+    Assert.True(map.IsSolid(2, 3));
+    Assert.False(map.IsSolid(3, 2));
+    Assert.False(map.IsSolid(9, 9));
+    map.SolidOutside = true;
+    Assert.True(map.IsSolid(9, 9));
+}
+
+test "a copy of a map shares its cells"
+{
+    var map = _Room();
+    var copy = map;
+    map.Set(1, 1, 1);
+    Assert.Equal(1, copy.Get(1, 1));
+}
+
+test "a box stops at a wall and keeps sliding along the floor"
+{
+    var map = _Room();
+    // 4 x 4 on the floor (the floor's top is y 32), right of the pillar
+    var box = Box.Create(26.0, 28.0, 4.0, 4.0);
+    var move = map.Move(box, Vector2.Create(30.0, 0.0));
+    Assert.True(move.HitRight);
+    Assert.False(move.HitBottom);
+    Assert.Equal(40.0, move.Box.Right());   // the right wall is column 5: from x 40
+}
+
+test "a falling box lands on the floor and stands on it"
+{
+    var map = _Room();
+    var box = Box.Create(28.0, 10.0, 4.0, 4.0);
+    Assert.False(map.StandsOn(box));
+    var move = map.Move(box, Vector2.Create(0.0, 50.0));
+    Assert.True(move.HitBottom);
+    Assert.Equal(32.0, move.Box.Bottom());
+    Assert.True(map.StandsOn(move.Box));
+    // moving along the floor hits nothing, although the box touches it
+    var slide = map.Move(move.Box, Vector2.Create(-3.0, 0.0));
+    Assert.False(slide.Hit());
+    Assert.Equal(25.0, slide.Box.X);
+}
+
+test "a box on the floor runs into the pillar from the side"
+{
+    var map = _Room();
+    var box = Box.Create(28.0, 28.0, 4.0, 4.0);
+    var move = map.Move(box, Vector2.Create(-20.0, 0.0));
+    Assert.True(move.HitLeft);
+    Assert.Equal(24.0, move.Box.X);   // the pillar is column 2: x 16 to 24
+}
+
+test "a box jumping up hits the ceiling"
+{
+    var map = _Room();
+    var box = Box.Create(10.0, 20.0, 4.0, 4.0);
+    var move = map.Move(box, Vector2.Create(0.0, -30.0));
+    Assert.True(move.HitTop);
+    Assert.Equal(8.0, move.Box.Y);
+}
+
+test "a fast box does not pass through a thin wall"
+{
+    var map = _Level(["..#.........", "............"]);
+    var box = Box.Create(0.0, 1.0, 4.0, 4.0);
+    var move = map.Move(box, Vector2.Create(500.0, 0.0));
+    Assert.True(move.HitRight);
+    Assert.Equal(16.0, move.Box.Right());
+}
+
+test "a box moves freely past the edge of an open map, not of a closed one"
+{
+    var map = _Level(["....", "...."]);
+    var box = Box.Create(20.0, 0.0, 4.0, 4.0);
+    Assert.False(map.Move(box, Vector2.Create(100.0, 0.0)).Hit());
+    map.SolidOutside = true;
+    var move = map.Move(box, Vector2.Create(100.0, 0.0));
+    Assert.True(move.HitRight);
+    Assert.Equal(32.0, move.Box.Right());
+}
+
+test "a box inside a wall can leave it"
+{
+    var map = _Room();
+    var box = Box.Create(2.0, 10.0, 4.0, 4.0);   // overlaps the left wall
+    Assert.True(map.Overlaps(box));
+    var move = map.Move(box, Vector2.Create(10.0, 0.0));
+    Assert.False(move.Hit());
+    Assert.False(map.Overlaps(move.Box));
+}
+
+test "boxes overlap only when they share area"
+{
+    var a = Box.Create(0.0, 0.0, 10.0, 10.0);
+    Assert.True(a.Intersects(Box.Create(9.0, 9.0, 5.0, 5.0)));
+    Assert.False(a.Intersects(Box.Create(10.0, 0.0, 5.0, 5.0)));
+    var both = a.Intersect(Box.Create(5.0, 2.0, 10.0, 4.0));
+    Assert.Equal(5.0, both.Width);
+    Assert.Equal(4.0, both.Height);
+    Assert.True(a.Intersect(Box.Create(20.0, 0.0, 1.0, 1.0)).IsEmpty());
+}
+
+test "a tile map node draws its tiles where the camera shows them"
+{
+    var renderer = Renderer2D.Create(32, 32);
+    var scene = Scene.Create();
+    scene.Add(Node.Tiles("level", _Level(["#=", ".#"])).At(4.0, 4.0));
+    renderer.Draw(scene);
+    Assert.Equal(0xFFFF0000u, _At(renderer, 4, 4));
+    Assert.Equal(0xFF0000FFu, _At(renderer, 12, 4));
+    Assert.Equal(0xFF000000u, _At(renderer, 4, 12));
+    Assert.Equal(0xFFFF0000u, _At(renderer, 19, 19));
+    Assert.Equal(0xFF000000u, _At(renderer, 20, 20));
+
+    // zoomed by 2 around the middle of the screen (16, 16): the map's corner moves to (-8, -8)
+    scene.Camera.Zoom = 2.0;
+    renderer.Draw(scene);
+    Assert.Equal(0xFFFF0000u, _At(renderer, 7, 7));
+    Assert.Equal(0xFF0000FFu, _At(renderer, 8, 7));
+    Assert.Equal(0xFF000000u, _At(renderer, 7, 8));
+    Assert.Equal(0xFFFF0000u, _At(renderer, 23, 23));
+}
+
+test "the camera stays inside the level"
+{
+    var camera = Camera2D.Create();
+    var level = Box.Create(0.0, 0.0, 400.0, 100.0);
+    camera.CenterOn(Vector2.Create(10.0, 50.0), 100, 50);
+    camera.KeepInside(level, 100, 50);
+    Assert.Equal(0.0, camera.Position.X);
+    camera.CenterOn(Vector2.Create(390.0, 99.0), 100, 50);
+    camera.KeepInside(level, 100, 50);
+    Assert.Equal(300.0, camera.Position.X);
+    Assert.Equal(50.0, camera.Position.Y);
+}

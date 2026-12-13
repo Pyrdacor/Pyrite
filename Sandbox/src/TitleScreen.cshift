@@ -27,7 +27,7 @@ struct TitleScreen : IScreen<Screen>
         scene.Add(Node.Label("title", name, title, Color.FromRgb(0xF2B233u))
             .At((double)(Width - title.Measure(name)) / 2.0, 70.0)
             .OnLayer(1));
-        string hint = "ENTER: START   ESC: QUIT";
+        string hint = "ENTER: SPACE   P: PLATFORMS   ESC: QUIT";
         scene.Add(Node.Label("hint", hint, font, Color.White())
             .At((double)(Width - font.Measure(hint)) / 2.0, 160.0)
             .OnLayer(1));
@@ -39,6 +39,8 @@ struct TitleScreen : IScreen<Screen>
     {
         if (frame.Input.JustPressed(Key.Enter))
             frame.SwitchTo(LevelScreen.Create());
+        if (frame.Input.JustPressed(Key.P))
+            frame.SwitchTo(PlatformScreen.Create());
         if (frame.Input.JustPressed(Key.Escape))
             frame.Quit();
 

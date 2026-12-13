@@ -1,8 +1,9 @@
-// Sandbox: a playground for Pyrite. A title screen and a level with a small solar system, a ship with a turret
-// and a camera that follows it; it shows the scene graph, transformations of nodes and their children, and how a game
-// switches between its screens.
+// Sandbox: a playground for Pyrite. A title screen, a level with a small solar system, a ship with a turret and a
+// camera that follows it (the scene graph, transformations of nodes and their children), and a platform level (a tile
+// map and collisions). It also shows how a game switches between its screens.
 //
-//   title:  Enter     start
+//   title:  Enter     the solar system
+//           P         the platform level
 //           Esc       quit
 //   level:  arrows / WASD   fly (left and right turn)
 //           Q / E           turn the turret
@@ -10,12 +11,15 @@
 //           R               turn the camera with the ship (on / off)
 //           mouse click     drop a box where the mouse points (it explodes after a few seconds)
 //           Esc             back to the title
+//   platforms: arrows / AD   run
+//           Space / Up / W  jump (hold it for a higher jump)
+//           Esc             back to the title
 
 const int Width = 320;
 const int Height = 180;
 
 /// The screens of the game; the current one gets the frames and switches with `frame.SwitchTo`.
-union Screen : IScreen<Screen> { TitleScreen, LevelScreen }
+union Screen : IScreen<Screen> { TitleScreen, LevelScreen, PlatformScreen }
 
 Error<int> Main()
 {

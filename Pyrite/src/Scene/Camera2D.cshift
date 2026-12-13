@@ -36,6 +36,26 @@ struct Camera2D
         Position = Vector2.Create(target.X - (double)width / 2.0, target.Y - (double)height / 2.0);
     }
 
+    /// Moves the camera as little as needed so that a screen of `width` x `height` shows nothing outside of `area` (a
+    /// level's bounds); an area smaller than the screen ends up in its middle. Takes the zoom into account, not the
+    /// rotation.
+    void KeepInside(Box area, int width, int height)
+    {
+        double zoom = Zoom > 0.0 ? Zoom : 1.0;
+        var center = Center(width, height);
+        double x = _Keep(center.X, (double)width / zoom / 2.0, area.X, area.Right());
+        double y = _Keep(center.Y, (double)height / zoom / 2.0, area.Y, area.Bottom());
+        CenterOn(Vector2.Create(x, y), width, height);
+    }
+
+    // the middle of a view of half size 'half', moved into low..high
+    static double _Keep(double middle, double half, double low, double high)
+    {
+        if (high - low <= 2.0 * half)
+            return (low + high) / 2.0;
+        return Math.Clamp(middle, low + half, high - half);
+    }
+
     /// The world point in the middle of a screen of `width` x `height`.
     Vector2 Center(int width, int height)
     {

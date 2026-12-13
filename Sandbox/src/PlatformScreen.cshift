@@ -1,0 +1,190 @@
+/// A coin to collect: its node and the area that the player has to touch.
+struct Coin
+{
+    Handle<Node> Node;
+    Box Box;
+}
+
+/// A platform level: a tile map with walls, floors and pits, a player that runs and jumps through it, and coins. It
+/// shows the tile map, the collision of a box with the map ([TileMap.Move]) and of boxes with each other, and a
+/// camera that follows the player but stays inside the level.
+struct PlatformScreen : IScreen<Screen>
+{
+    const double RunSpeed = 110.0;      // pixels a second
+    const double RunAcceleration = 900.0;
+    const double Gravity = 900.0;       // pixels a second squared
+    const double JumpSpeed = 300.0;
+    const double MaxFall = 420.0;
+    const double PlayerWidth = 10.0;
+    const double PlayerHeight = 14.0;
+
+    Scene Scene;
+    TileMap Map;
+    Handle<Node> Player;
+    Box Body;
+    Vector2 Velocity;
+    Vector2 Start;
+    List<Coin> Coins;
+    int CoinCount;
+    double Time;
+
+    static PlatformScreen Create()
+    {
+        // '#' ground, 'B' brick (both solid), '=' a fence (decoration, not solid);
+        // 'o' a coin and 'P' the start are empty cells for the map
+        string[] rows =
+        [
+            "B..........................................................B",
+            "B..........................................................B",
+            "B..........................................................B",
+            "B.......................................o..o..o............B",
+            "B.....................................BBBBBBBBB......o.....B",
+            "B................................o.o................BBB....B",
+            "B..............................BBBBBBB.....................B",
+            "B.........o.....o.o........o...................o...........B",
+            "B.P............BBBBB......BBB................BBBBB.........B",
+            "B..=====............=====...........=====...........=====.oB",
+            "#########...###############...################...###########",
+            "#########...###############...################...###########",
+        ];
+        var map = TileMap.FromRows(rows, ".#B=", Art.Tiles());
+        map.SetSolid(1, true);
+        map.SetSolid(2, true);
+
+        var scene = Scene.Create();
+        scene.Background = Color.FromRgb(0x6FB7E8u);
+        scene.Add(Node.Tiles("level", map));
+
+        var coins = List<Coin>.Create();
+        var start = Vector2.Zero();
+        for (var y = 0; y < rows.Length; y += 1)
+        {
+            for (var x = 0; x < rows[y].Length; x += 1)
+            {
+                var center = map.CellBounds(x, y).Center();
+                if (rows[y][x] == 'o')
+                {
+                    var node = scene.Add(Node.Rectangle("coin", 6.0, 8.0, Color.FromRgb(0xFFD23Fu)).At(center.X, center.Y).OnLayer(1));
+                    coins.Add(Coin { Node = node, Box = Box.Centered(center, 8.0, 10.0) });
+                }
+                else if (rows[y][x] == 'P')
+                {
+                    start = center;
+                }
+            }
+        }
+
+        // the player: a body with an eye; mirroring the group turns both to face the other way
+        var player = scene.Add(Node.Group("player").At(start.X, start.Y).OnLayer(2));
+        scene.Add(player, Node.Rectangle("body", PlayerWidth, PlayerHeight, Color.FromRgb(0xE84A5Fu)));
+        scene.Add(player, Node.Rectangle("eye", 2.0, 3.0, Color.White()).At(2.5, -3.0));
+
+        var level = PlatformScreen
+        {
+            Scene = scene,
+            Map = map,
+            Player = player,
+            Start = start,
+            Coins = coins,
+            CoinCount = coins.Count(),
+        };
+        level._Respawn();
+        level._FollowPlayer(Width, Height);
+        return level;
+    }
+
+    void Update(ref Frame<Screen> frame)
+    {
+        var input = frame.Input;
+        if (input.JustPressed(Key.Escape))
+        {
+            frame.SwitchTo(TitleScreen.Create());
+            return;
+        }
+        // a long frame (the window was dragged) must not make the player jump through a floor or fly far
+        double dt = Math.Min(frame.DeltaTime, 1.0 / 30.0);
+        Time += dt;
+
+        _Run(input, dt);
+        _Jump(input, dt);
+        var move = Map.Move(Body, Velocity.Scale(dt));
+        Body = move.Box;
+        if (move.HitBottom || move.HitTop)
+            Velocity.Y = 0.0;
+        if (move.HitLeft || move.HitRight)
+            Velocity.X = 0.0;
+        if (Body.Y > (double)Map.Height() + 60.0)
+            _Respawn(); // fell into a pit
+        Scene.SetPosition(Player, Body.Center());
+
+        _CollectCoins();
+        _FollowPlayer(frame.Width, frame.Height);
+    }
+
+    void Draw(ref Renderer2D renderer)
+    {
+        renderer.Draw(Scene);
+        var font = Font.Tiny5x7();
+        int collected = CoinCount - Coins.Count();
+        string coins = Coins.Count() == 0 ? "ALL COINS!" : $"COINS {collected}/{CoinCount}";
+        renderer.Canvas.Text(font, 4, 4, coins, Color.White());
+        renderer.Canvas.FillRect(Rect.Create(0, Height - 12, Width, 12), Color.Black().WithAlpha(150));
+        renderer.Canvas.Text(font, 4, Height - 10, "ARROWS/AD: RUN  SPACE/UP/W: JUMP  ESC: TITLE", Color.FromRgb(0xC8D3E0u));
+    }
+
+    void _Run(const ref Input input, double dt)
+    {
+        double direction = 0.0;
+        if (input.IsDown(Key.Left) || input.IsDown(Key.A))
+            direction -= 1.0;
+        if (input.IsDown(Key.Right) || input.IsDown(Key.D))
+            direction += 1.0;
+        double target = direction * RunSpeed;
+        double step = RunAcceleration * dt;
+        if (Velocity.X < target)
+            Velocity.X = Math.Min(Velocity.X + step, target);
+        else
+            Velocity.X = Math.Max(Velocity.X - step, target);
+        if (direction != 0.0)
+            Scene.SetScale(Player, direction, 1.0); // face the way the player runs
+    }
+
+    void _Jump(const ref Input input, double dt)
+    {
+        bool jumpKey = input.IsDown(Key.Space) || input.IsDown(Key.Up) || input.IsDown(Key.W);
+        bool jumpPressed = input.JustPressed(Key.Space) || input.JustPressed(Key.Up) || input.JustPressed(Key.W);
+        if (jumpPressed && Map.StandsOn(Body))
+            Velocity.Y = -JumpSpeed;
+        // letting go of the key early makes a lower jump: the player falls back sooner
+        double gravity = Velocity.Y < 0.0 && !jumpKey ? 2.5 * Gravity : Gravity;
+        Velocity.Y = Math.Min(Velocity.Y + gravity * dt, MaxFall);
+    }
+
+    void _CollectCoins()
+    {
+        for (var i = Coins.Count() - 1; i >= 0; i -= 1)
+        {
+            var coin = Coins[i];
+            if (coin.Box.Intersects(Body))
+            {
+                Scene.Remove(coin.Node);
+                Coins.RemoveAt(i);
+                continue;
+            }
+            // the coins spin: their width swings between full and nothing
+            Scene.SetScale(coin.Node, Math.Cos(Time * 4.0 + coin.Box.X * 0.05), 1.0);
+        }
+    }
+
+    void _FollowPlayer(int width, int height)
+    {
+        Scene.Camera.CenterOn(Body.Center(), width, height);
+        Scene.Camera.KeepInside(Map.Bounds(), width, height);
+    }
+
+    void _Respawn()
+    {
+        Body = Box.Centered(Start, PlayerWidth, PlayerHeight);
+        Velocity = Vector2.Zero();
+    }
+}
