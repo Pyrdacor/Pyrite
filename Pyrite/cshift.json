@@ -3,5 +3,5 @@
 	"version": "0.1.0",
 	"type": "library",
 	"sources": ["src"],
-	"usings": ["System", "System.Drawing", "System.Graphics", "System.Image"]
+	"usings": ["System", "System.IO", "System.Diagnostics", "System.Text", "System.Drawing", "System.Graphics", "System.Image"]
 }

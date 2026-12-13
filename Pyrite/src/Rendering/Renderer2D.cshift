@@ -56,10 +56,19 @@ struct Renderer2D
     /// screen), blended by the alpha of its pixels.
     void DrawImage(const ref Image image, Rect source, Matrix2D matrix, Flip flip)
     {
+        DrawImage(image, source, matrix, flip, Color.White());
+    }
+
+    /// Draws the part `source` of `image` like the other `DrawImage`, every pixel multiplied with `tint` (white keeps
+    /// the colors, a lower alpha makes it transparent).
+    void DrawImage(const ref Image image, Rect source, Matrix2D matrix, Flip flip, Color tint)
+    {
         var src = source.Intersect(image.Bounds());
-        if (src.IsEmpty())
+        if (src.IsEmpty() || tint.A == 0)
             return;
-        if (matrix.IsTranslationOnly())
+        uint32 tintArgb = tint.ToArgb();
+        bool tinted = tintArgb != 0xFFFFFFFFu;
+        if (matrix.IsTranslationOnly() && !tinted)
         {
             // the common case of a sprite that is only moved: the canvas copies it row by row
             int x = (int)Math.Ceiling(matrix.Tx - 0.5);
@@ -99,7 +108,8 @@ struct Renderer2D
                         tu = src.Width - 1 - tu;
                     if (flipY)
                         tv = src.Height - 1 - tv;
-                    _BlendPixel(pixels, row + x, texels[(src.Y + tv) * imageWidth + src.X + tu]);
+                    uint32 texel = texels[(src.Y + tv) * imageWidth + src.X + tu];
+                    _BlendPixel(pixels, row + x, tinted ? _Tint(texel, tintArgb) : texel);
                 }
                 u += inverse.A;
                 v += inverse.B;
@@ -220,7 +230,55 @@ struct Renderer2D
         }
     }
 
+    /// Draws `text` in `font` with its top left corner at `x`, `y` of the picture (a HUD). Returns the width of its
+    /// widest line.
+    int DrawText(const ref ImageFont font, int x, int y, StringSlice text, Color color)
+    {
+        DrawText(font, Matrix2D.Translation((double)x, (double)y), text, color);
+        return font.Measure(text);
+    }
+
+    /// Draws `text` in `font` with the transformation `matrix` (from the pixels of the text to the screen), the glyphs
+    /// multiplied with `color`.
+    void DrawText(const ref ImageFont font, Matrix2D matrix, StringSlice text, Color color)
+    {
+        int x = 0;
+        int y = 0;
+        bool first = true;
+        int i = 0;
+        while (i < text.Length)
+        {
+            int code = Utf8.Decode(text, ref i);
+            if (code == 0x0A)
+            {
+                x = 0;
+                y += font.LineHeight();
+                first = true;
+                continue;
+            }
+            int glyph = font.Glyph(code);
+            if (glyph < 0)
+                continue;
+            if (!first)
+                x += font.Spacing;
+            first = false;
+            if (code != 0x20)
+                DrawImage(font.Image, font.Source(glyph), matrix.Multiply(Matrix2D.Translation((double)x, (double)y)), Flip.None, color);
+            x += font.Advance(glyph);
+        }
+    }
+
     // ---- internals ----
+
+    // a color 0xAARRGGBB multiplied with another, channel by channel
+    static uint32 _Tint(uint32 color, uint32 tint)
+    {
+        uint32 a = ((color >> 24) * (tint >> 24) + 127u) / 255u;
+        uint32 r = (((color >> 16) & 0xFFu) * ((tint >> 16) & 0xFFu) + 127u) / 255u;
+        uint32 g = (((color >> 8) & 0xFFu) * ((tint >> 8) & 0xFFu) + 127u) / 255u;
+        uint32 b = ((color & 0xFFu) * (tint & 0xFFu) + 127u) / 255u;
+        return (a << 24) | (r << 16) | (g << 8) | b;
+    }
 
     // rounds down also for negative numbers
     static int _FloorDiv(int a, int b)
@@ -259,6 +317,7 @@ struct Renderer2D
             case RectVisual r: return true;
             case CircleVisual c: return true;
             case TextVisual t: return true;
+            case ImageTextVisual i: return true;
             case TileMapVisual m: return true;
         }
         return false;
@@ -286,6 +345,9 @@ struct Renderer2D
             case TextVisual text:
                 var p = matrix.Offset().ToPoint();
                 Canvas.Text(text.Font, p.X, p.Y, text.Text, text.Color);
+                break;
+            case ImageTextVisual label:
+                DrawText(label.Font, matrix.Multiply(Matrix2D.Translation(-label.Origin.X, -label.Origin.Y)), label.Text, label.Color);
                 break;
             case TileMapVisual tiles:
                 DrawTileMap(tiles.Map, matrix);

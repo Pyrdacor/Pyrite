@@ -1,0 +1,196 @@
+namespace Pyrite;
+
+/// A font drawn from an image: the characters lie in a grid of cells, in the order of a string. The glyphs keep the
+/// colors of the image (outlines, gradients), or take the color of the text when they are white; the font can be
+/// proportional (each character as wide as its pixels) and, as a node's visual, turns and scales with its node.
+///
+/// ```
+/// var font = ImageFont.Create(try Image.Load("font.png"), 8, 10, ImageFont.Ascii, true);
+/// renderer.DrawText(font, 4, 4, "SCORE 120", Color.White());
+/// ```
+struct ImageFont
+{
+    /// The characters from the space to the `~`, in the order of their codes: the usual order of a font image.
+    const string Ascii = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+
+    /// The image with the glyphs.
+    Image Image;
+    /// The width of a cell in pixels.
+    int CellWidth;
+    /// The height of a cell in pixels (the height of a line without `LineSpacing`).
+    int CellHeight;
+    /// The pixels between two characters (for a proportional font; a monospaced one has its cells side by side).
+    int Spacing;
+    /// The extra pixels between two lines.
+    int LineSpacing;
+
+    Dictionary<int, int> _glyphs; // code point -> glyph
+    Rect[] _sources;               // the pixels of each glyph in the image
+    int[] _advances;               // how far each glyph moves the pen
+
+    /// A font from `image`, its cells `cellWidth` x `cellHeight` pixels, row by row, holding the characters of
+    /// `characters` in this order (the image may have more cells). Proportional: each glyph is as wide as its
+    /// non-transparent pixels from the left of its cell, and characters are 1 pixel apart; a space is half a cell.
+    /// Otherwise every character is a cell wide.
+    static ImageFont Create(Image image, int cellWidth, int cellHeight, string characters, bool proportional)
+    {
+        int cw = Math.Max(cellWidth, 1);
+        int ch = Math.Max(cellHeight, 1);
+        int columns = Math.Max(image.Width / cw, 1);
+        int cells = columns * (image.Height / ch);
+        var codes = Utf8.CodePoints(characters);
+        int count = Math.Min(codes.Length, cells);
+        var font = ImageFont
+        {
+            Image = image,
+            CellWidth = cw,
+            CellHeight = ch,
+            Spacing = proportional ? 1 : 0,
+            _glyphs = Dictionary<int, int>.Create(),
+            _sources = new Rect[count],
+            _advances = new int[count],
+        };
+        for (var i = 0; i < count; i += 1)
+        {
+            var cell = Rect.Create((i % columns) * cw, (i / columns) * ch, cw, ch);
+            int width = cw;
+            if (proportional)
+                width = codes[i] == 0x20 ? (cw + 1) / 2 : _InkWidth(image, cell);
+            font._glyphs.Set(codes[i], i);
+            font._sources[i] = Rect.Create(cell.X, cell.Y, Math.Max(width, 1), ch);
+            font._advances[i] = width;
+        }
+        return font;
+    }
+
+    /// The height of a line in pixels.
+    int LineHeight()
+    {
+        return CellHeight + LineSpacing;
+    }
+
+    /// Whether the font has a glyph for the character `code`.
+    bool Has(int code)
+    {
+        return _glyphs.ContainsKey(code);
+    }
+
+    /// The width of the widest line of `text` in pixels (lines end at `\n`).
+    int Measure(StringSlice text)
+    {
+        int widest = 0;
+        int width = 0;
+        bool first = true;
+        int i = 0;
+        while (i < text.Length)
+        {
+            int code = Utf8.Decode(text, ref i);
+            if (code == 0x0A)
+            {
+                widest = Math.Max(widest, width);
+                width = 0;
+                first = true;
+                continue;
+            }
+            int glyph = Glyph(code);
+            if (glyph < 0)
+                continue;
+            if (!first)
+                width += Spacing;
+            width += _advances[glyph];
+            first = false;
+        }
+        return Math.Max(widest, width);
+    }
+
+    /// The size of `text` in pixels: its widest line, and its lines times the line height.
+    Size MeasureSize(StringSlice text)
+    {
+        int lines = 1;
+        for (var i = 0; i < text.Length; i += 1)
+        {
+            if (text[i] == '\n')
+                lines += 1;
+        }
+        return Size.Create(Measure(text), lines * LineHeight() - LineSpacing);
+    }
+
+    /// The glyph of the character `code`: its own, else that of its uppercase or lowercase letter, else that of `?`;
+    /// -1 if there is none of these.
+    int Glyph(int code)
+    {
+        if (_glyphs.TryGet(code) is int glyph)
+            return glyph;
+        if (code >= 0x61 && code <= 0x7A && _glyphs.TryGet(code - 0x20) is int upper)
+            return upper;
+        if (code >= 0x41 && code <= 0x5A && _glyphs.TryGet(code + 0x20) is int lower)
+            return lower;
+        if (_glyphs.TryGet(0x3F) is int question)
+            return question;
+        return -1;
+    }
+
+    /// The pixels of glyph `glyph` in [ImageFont.Image].
+    Rect Source(int glyph)
+    {
+        return _sources[glyph];
+    }
+
+    /// How far glyph `glyph` moves the pen (without `Spacing`).
+    int Advance(int glyph)
+    {
+        return _advances[glyph];
+    }
+
+    // the columns of 'cell' from its left side up to its last one with a pixel that is not transparent
+    static int _InkWidth(const ref Image image, Rect cell)
+    {
+        for (var x = cell.Right() - 1; x >= cell.X; x -= 1)
+        {
+            for (var y = cell.Y; y < cell.Bottom(); y += 1)
+            {
+                if ((image.Pixels[y * image.Width + x] >> 24) != 0u)
+                    return x - cell.X + 1;
+            }
+        }
+        return 0;
+    }
+}
+
+/// Helpers for UTF-8 text.
+struct Utf8
+{
+    /// The code point that starts at byte `index` of `text`; moves `index` past it. A broken sequence gives `U+FFFD`
+    /// and moves by one byte.
+    static int Decode(StringSlice text, ref int index)
+    {
+        int b = (int)text[index];
+        index += 1;
+        if (b < 0x80)
+            return b;
+        int count = b >= 0xF0 ? 4 : b >= 0xE0 ? 3 : b >= 0xC0 ? 2 : 0;
+        int start = index - 1;
+        if (count == 0 || start + count > text.Length)
+            return 0xFFFD;
+        int code = b & (0x7F >> count);
+        for (var k = 1; k < count; k += 1)
+        {
+            int c = (int)text[start + k];
+            if ((c & 0xC0) != 0x80)
+                return 0xFFFD;
+            code = (code << 6) | (c & 0x3F);
+        }
+        index = start + count;
+        return code;
+    }
+
+    /// The code points of `text`.
+    static int[] CodePoints(StringSlice text)
+    {
+        var codes = List<int>.Create();
+        int i = 0;
+        while (i < text.Length)
+            codes.Add(Decode(text, ref i));
+        return codes.ToArray();
+    }
+}

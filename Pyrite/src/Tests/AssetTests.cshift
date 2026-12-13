@@ -1,0 +1,110 @@
+namespace Pyrite;
+
+// glyphs.png: cells of 4 x 4 with 'A' (3 pixels wide), 'I' (1) and '?' (2); tiny.txt: a font of 3 x 3 with A and B
+const ReadOnlySlice<ReadOnlySlice<uint8>> _TestFiles = embed("assets/*");
+const ReadOnlySlice<string> _TestFileNames = embed_filenames("assets/*");
+
+Assets _TestAssets()
+{
+    return Assets.Embedded(_TestFileNames, _TestFiles);
+}
+
+ImageFont _Glyphs(bool proportional)
+{
+    var assets = _TestAssets();
+    if (assets.LoadImageFont("glyphs.png", 4, 4, "AI?", proportional) is ImageFont font)
+        return font;
+    Assert.Fail("glyphs.png did not load");
+    return ImageFont.Create(Image.Create(1, 1), 1, 1, "", false);
+}
+
+test "an embedded image loads once"
+{
+    var assets = _TestAssets();
+    Assert.True(assets.Exists("glyphs.png"));
+    var first = assets.LoadImage("glyphs.png");
+    var second = assets.LoadImage("glyphs.png");
+    if (first is Image a && second is Image b)
+    {
+        Assert.Equal(12, a.Width);
+        Assert.Equal(4, a.Height);
+        a.SetPixel(0, 3, Color.Red());
+        Assert.Equal(0xFFFF0000u, b.Pixels[3 * b.Width]);   // the same image
+    }
+    else
+    {
+        Assert.Fail("glyphs.png did not load");
+    }
+}
+
+test "a missing asset is an error that names it"
+{
+    var assets = _TestAssets();
+    Assert.False(assets.Exists("nothing.png"));
+    if (assets.LoadImage("nothing.png") is error e)
+        Assert.True(e.Message.Contains("nothing.png"));
+    else
+        Assert.Fail("a missing file loaded");
+}
+
+test "a text asset gives its lines and a bitmap font"
+{
+    var assets = _TestAssets();
+    if (assets.LoadLines("tiny.txt") is string[] lines)
+    {
+        Assert.Equal(8, lines.Length);
+        Assert.Equal("#.#", lines[2]);
+    }
+    else
+    {
+        Assert.Fail("tiny.txt did not load");
+    }
+    if (assets.LoadFont("tiny.txt", 3, 3) is Font font)
+        Assert.Equal(6, font.Measure("AB"));
+    else
+        Assert.Fail("the font did not load");
+}
+
+test "a proportional image font measures each glyph's pixels"
+{
+    var font = _Glyphs(true);
+    Assert.Equal(3, font.Measure("A"));
+    Assert.Equal(5, font.Measure("AI"));          // 3 + 1 apart + 1
+    Assert.Equal(3, font.Measure("a"));           // lowercase falls back to uppercase
+    Assert.Equal(2, font.Measure("Z"));           // unknown: '?'
+    Assert.Equal(5, font.Measure("AI\nA"));       // the widest line
+    Assert.Equal(8, font.MeasureSize("A\nA").Height);   // 2 lines of 4
+    font.LineSpacing = 2;
+    Assert.Equal(10, font.MeasureSize("A\nA").Height);  // the spacing only between the lines
+    Assert.Equal(8, _Glyphs(false).Measure("AI"));
+}
+
+test "image text is drawn in the color of the text"
+{
+    var renderer = Renderer2D.Create(16, 16);
+    var font = _Glyphs(true);
+    renderer.Clear(Color.Black());
+    renderer.DrawText(font, 2, 2, "I", Color.Red());
+    Assert.Equal(0xFFFF0000u, _At(renderer, 2, 2));
+    Assert.Equal(0xFFFF0000u, _At(renderer, 2, 5));
+    Assert.Equal(0xFF000000u, _At(renderer, 3, 2));
+    // the A is 3 wide, then 1 pixel apart: the I is at x 4
+    renderer.Clear(Color.Black());
+    renderer.DrawText(font, 0, 0, "AI", Color.White());
+    Assert.Equal(0xFFFFFFFFu, _At(renderer, 4, 0));
+    Assert.Equal(0xFF000000u, _At(renderer, 3, 0));
+}
+
+test "an image text node scales with its node"
+{
+    var renderer = Renderer2D.Create(16, 16);
+    var scene = Scene.Create();
+    var label = scene.Add(Node.Label("label", "I", _Glyphs(true), Color.Red()).At(4.0, 4.0).Scaled(2.0));
+    renderer.Draw(scene);
+    Assert.Equal(0xFFFF0000u, _At(renderer, 5, 11));
+    Assert.Equal(0xFF000000u, _At(renderer, 6, 4));
+    Assert.Equal(0xFF000000u, _At(renderer, 4, 12));
+    scene.SetText(label, "A");
+    renderer.Draw(scene);
+    Assert.Equal(0xFFFF0000u, _At(renderer, 9, 4));
+}

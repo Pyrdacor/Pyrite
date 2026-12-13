@@ -32,6 +32,10 @@ cshiftc build Sandbox    # the sample game -> Sandbox/bin/Sandbox.exe
 - Tile maps: positions are in the map's pixels (a map node at the origin makes them world positions). `TileMap.Move`
   moves across first, then vertically, scans every cell on the way, and treats positions within a millionth of a cell
   of an edge as on it (rounding after a collision must not let a box sink into a wall). Copies of a map share cells.
+- Assets: the Sandbox embeds `Sandbox/assets/*` and loads them through `Assets.Create("assets", ...)`, so the exe
+  runs alone, and the folder wins while developing. The PNGs in `assets/` are the sources now (made once by a scratch
+  program; edit them in a paint program). Screens get the loaded `Art` in their `Create` and pass it on when they
+  switch, because a screen's `Create` cannot use `try`.
 - Checking what a window program draws without a screen: render screens into `Renderer2D.Screen` from a small
   program and `Image.Save` them as PNG (a scratch project can list single source files of the Sandbox).
 

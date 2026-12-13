@@ -18,6 +18,12 @@ struct PlatformScreen : IScreen<Screen>
     const double PlayerWidth = 10.0;
     const double PlayerHeight = 14.0;
 
+    // the animations of the player's sheet
+    static SpriteAnimation Stand() { return SpriteAnimation.Looping("stand", [0], 1.0); }
+    static SpriteAnimation Running() { return SpriteAnimation.Looping("run", [1, 2, 3, 4], 12.0); }
+    static SpriteAnimation Jumping() { return SpriteAnimation.Looping("jump", [5], 1.0); }
+
+    Art Art;
     Scene Scene;
     TileMap Map;
     Handle<Node> Player;
@@ -28,26 +34,12 @@ struct PlatformScreen : IScreen<Screen>
     int CoinCount;
     double Time;
 
-    static PlatformScreen Create()
+    static PlatformScreen Create(Art art)
     {
         // '#' ground, 'B' brick (both solid), '=' a fence (decoration, not solid);
         // 'o' a coin and 'P' the start are empty cells for the map
-        string[] rows =
-        [
-            "B..........................................................B",
-            "B..........................................................B",
-            "B..........................................................B",
-            "B.......................................o..o..o............B",
-            "B.....................................BBBBBBBBB......o.....B",
-            "B................................o.o................BBB....B",
-            "B..............................BBBBBBB.....................B",
-            "B.........o.....o.o........o...................o...........B",
-            "B.P............BBBBB......BBB................BBBBB.........B",
-            "B..=====............=====...........=====...........=====.oB",
-            "#########...###############...################...###########",
-            "#########...###############...################...###########",
-        ];
-        var map = TileMap.FromRows(rows, ".#B=", Art.Tiles());
+        var rows = art.Level1;
+        var map = TileMap.FromRows(rows, ".#B=", art.Tiles);
         map.SetSolid(1, true);
         map.SetSolid(2, true);
 
@@ -74,13 +66,17 @@ struct PlatformScreen : IScreen<Screen>
             }
         }
 
-        // the player: a body with an eye; mirroring the group turns both to face the other way
-        var player = scene.Add(Node.Group("player").At(start.X, start.Y).OnLayer(2));
-        scene.Add(player, Node.Rectangle("body", PlayerWidth, PlayerHeight, Color.FromRgb(0xE84A5Fu)));
-        scene.Add(player, Node.Rectangle("eye", 2.0, 3.0, Color.White()).At(2.5, -3.0));
+        // the player: an animated sprite whose feet (the bottom of its 16 x 16 frames) stand on the bottom of its body
+        var player = scene.Add(Node.Animated("player", art.Player, Stand()).At(start.X, start.Y).OnLayer(2));
+        if (scene.Get(player).Visual is AnimatedSpriteVisual sprite)
+        {
+            sprite.Origin = Vector2.Create(8.0, 16.0 - PlayerHeight / 2.0);
+            scene.SetVisual(player, sprite);
+        }
 
         var level = PlatformScreen
         {
+            Art = art,
             Scene = scene,
             Map = map,
             Player = player,
@@ -98,7 +94,7 @@ struct PlatformScreen : IScreen<Screen>
         var input = frame.Input;
         if (input.JustPressed(Key.Escape))
         {
-            frame.SwitchTo(TitleScreen.Create());
+            frame.SwitchTo(TitleScreen.Create(Art));
             return;
         }
         // a long frame (the window was dragged) must not make the player jump through a floor or fly far
@@ -116,6 +112,13 @@ struct PlatformScreen : IScreen<Screen>
         if (Body.Y > (double)Map.Height() + 60.0)
             _Respawn(); // fell into a pit
         Scene.SetPosition(Player, Body.Center());
+        if (!Map.StandsOn(Body))
+            Scene.Play(Player, Jumping());
+        else if (Math.Abs(Velocity.X) > 5.0)
+            Scene.Play(Player, Running());
+        else
+            Scene.Play(Player, Stand());
+        Scene.Update(dt);
 
         _CollectCoins();
         _FollowPlayer(frame.Width, frame.Height);
@@ -126,8 +129,8 @@ struct PlatformScreen : IScreen<Screen>
         renderer.Draw(Scene);
         var font = Font.Tiny5x7();
         int collected = CoinCount - Coins.Count();
-        string coins = Coins.Count() == 0 ? "ALL COINS!" : $"COINS {collected}/{CoinCount}";
-        renderer.Canvas.Text(font, 4, 4, coins, Color.White());
+        string coins = Coins.Count() == 0 ? "All coins!" : $"Coins {collected}/{CoinCount}";
+        renderer.DrawText(Art.Font, 4, 4, coins, Color.White());
         renderer.Canvas.FillRect(Rect.Create(0, Height - 12, Width, 12), Color.Black().WithAlpha(150));
         renderer.Canvas.Text(font, 4, Height - 10, "ARROWS/AD: RUN  SPACE/UP/W: JUMP  ESC: TITLE", Color.FromRgb(0xC8D3E0u));
     }
@@ -146,7 +149,7 @@ struct PlatformScreen : IScreen<Screen>
         else
             Velocity.X = Math.Max(Velocity.X - step, target);
         if (direction != 0.0)
-            Scene.SetScale(Player, direction, 1.0); // face the way the player runs
+            Scene.SetFlip(Player, direction < 0.0 ? Flip.Horizontal : Flip.None); // face the way the player runs
     }
 
     void _Jump(const ref Input input, double dt)

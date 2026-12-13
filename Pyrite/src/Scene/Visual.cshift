@@ -1,7 +1,7 @@
 namespace Pyrite;
 
 /// What a node shows: one of the visuals below, or nothing (the zero value: a node that only groups its children).
-union Visual { SpriteVisual, AnimatedSpriteVisual, RectVisual, CircleVisual, TextVisual, TileMapVisual }
+union Visual { SpriteVisual, AnimatedSpriteVisual, RectVisual, CircleVisual, TextVisual, ImageTextVisual, TileMapVisual }
 
 /// A part of an image, turned, scaled and mirrored with its node.
 struct SpriteVisual
@@ -71,6 +71,32 @@ struct TextVisual
     Font Font;
     /// The color of the letters.
     Color Color;
+}
+
+/// Text in an [ImageFont]: it moves, turns and scales with its node. Lines end at `\n`.
+struct ImageTextVisual
+{
+    /// The text.
+    string Text;
+    /// The font.
+    ImageFont Font;
+    /// The color the glyphs are multiplied with: white keeps the colors of the font's image.
+    Color Color;
+    /// The point of the text, from its top left corner, that lies at the node's position (and that it turns around).
+    Vector2 Origin;
+
+    /// `text` in `font`, its top left corner at the node.
+    static ImageTextVisual Create(string text, ImageFont font, Color color)
+    {
+        return ImageTextVisual { Text = text, Font = font, Color = color };
+    }
+
+    /// `text` in `font`, centered on the node.
+    static ImageTextVisual Centered(string text, ImageFont font, Color color)
+    {
+        var size = font.MeasureSize(text);
+        return ImageTextVisual { Text = text, Font = font, Color = color, Origin = Vector2.Create((double)size.Width / 2.0, (double)size.Height / 2.0) };
+    }
 }
 
 /// A [TileMap], its top left corner at the node's position; it moves, turns and scales with its node.

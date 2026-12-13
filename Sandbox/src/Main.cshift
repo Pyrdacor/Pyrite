@@ -1,6 +1,7 @@
 // Sandbox: a playground for Pyrite. A title screen, a level with a small solar system, a ship with a turret and a
 // camera that follows it (the scene graph, transformations of nodes and their children), and a platform level (a tile
-// map and collisions). It also shows how a game switches between its screens.
+// map and collisions, an animated player, a font from an image). Its pictures and the platform level are files in
+// assets/, built into the program. It also shows how a game switches between its screens.
 //
 //   title:  Enter     the solar system
 //           P         the platform level
@@ -21,9 +22,15 @@ const int Height = 180;
 /// The screens of the game; the current one gets the frames and switches with `frame.SwitchTo`.
 union Screen : IScreen<Screen> { TitleScreen, LevelScreen, PlatformScreen }
 
+// the files of assets/ are part of the program; a folder 'assets' (next to the program, or where it is started) wins,
+// so changed files show without a rebuild
+const ReadOnlySlice<ReadOnlySlice<uint8>> AssetFiles = embed("../assets/*");
+const ReadOnlySlice<string> AssetNames = embed_filenames("../assets/*");
+
 Error<int> Main()
 {
-    Screen screen = TitleScreen.Create();
+    var art = try Art.Load(Assets.Create("assets", AssetNames, AssetFiles));
+    Screen screen = TitleScreen.Create(art);
     try App.Run(AppSettings.Create("Pyrite Sandbox", Width, Height), ref screen);
     return 0;
 }

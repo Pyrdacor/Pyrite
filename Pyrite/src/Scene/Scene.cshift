@@ -368,6 +368,26 @@ struct Scene
         _nodes[node] = n;
     }
 
+    /// Changes the text of a label (a text in a bitmap font or in an image font; other visuals stay as they are).
+    void SetText(Handle<Node> node, string text)
+    {
+        var n = _nodes[node];
+        switch (n.Visual)
+        {
+            case TextVisual label:
+                label.Text = text;
+                n.Visual = label;
+                break;
+            case ImageTextVisual label:
+                label.Text = text;
+                n.Visual = label;
+                break;
+            default:
+                return;
+        }
+        _nodes[node] = n;
+    }
+
     /// Mirrors what `node` shows (a sprite or an animated sprite; other visuals stay as they are).
     void SetFlip(Handle<Node> node, Flip flip)
     {

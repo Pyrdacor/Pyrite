@@ -1,10 +1,12 @@
 /// The title: the name of the game over a ring of turning squares.
 struct TitleScreen : IScreen<Screen>
 {
+    Art Art;
     Scene Scene;
     Handle<Node> Ring;
+    Handle<Node> Title;
 
-    static TitleScreen Create()
+    static TitleScreen Create(Art art)
     {
         var scene = Scene.Create();
         scene.Background = Color.FromRgb(0x1A1423u);
@@ -21,26 +23,26 @@ struct TitleScreen : IScreen<Screen>
                 .Rotated(angle));
         }
 
-        var font = Font.Tiny5x7();
-        var title = font.Zoomed(3);
-        string name = "PYRITE";
-        scene.Add(Node.Label("title", name, title, Color.FromRgb(0xF2B233u))
-            .At((double)(Width - title.Measure(name)) / 2.0, 70.0)
+        // the name in the image font of assets/, three times as large; it sways (image text turns with its node)
+        var title = scene.Add(Node.CenteredLabel("title", "PYRITE", art.Font, Color.White())
+            .At((double)Width / 2.0, 82.0)
+            .Scaled(3.0)
             .OnLayer(1));
+        var font = Font.Tiny5x7();
         string hint = "ENTER: SPACE   P: PLATFORMS   ESC: QUIT";
         scene.Add(Node.Label("hint", hint, font, Color.White())
             .At((double)(Width - font.Measure(hint)) / 2.0, 160.0)
             .OnLayer(1));
 
-        return TitleScreen { Scene = scene, Ring = ring };
+        return TitleScreen { Art = art, Scene = scene, Ring = ring, Title = title };
     }
 
     void Update(ref Frame<Screen> frame)
     {
         if (frame.Input.JustPressed(Key.Enter))
-            frame.SwitchTo(LevelScreen.Create());
+            frame.SwitchTo(LevelScreen.Create(Art));
         if (frame.Input.JustPressed(Key.P))
-            frame.SwitchTo(PlatformScreen.Create());
+            frame.SwitchTo(PlatformScreen.Create(Art));
         if (frame.Input.JustPressed(Key.Escape))
             frame.Quit();
 
@@ -48,6 +50,7 @@ struct TitleScreen : IScreen<Screen>
         foreach (var square in Scene.Children(Ring))
             Scene.Rotate(square, -2.0 * frame.DeltaTime);
         Scene.SetScale(Ring, 1.0 + 0.1 * Math.Sin(frame.Time * 2.0));
+        Scene.SetRotation(Title, 0.06 * Math.Sin(frame.Time * 1.5));
     }
 
     void Draw(ref Renderer2D renderer)

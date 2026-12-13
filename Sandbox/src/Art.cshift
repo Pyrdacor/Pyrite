@@ -1,6 +1,28 @@
-/// Pictures made in code, so that the Sandbox needs no files.
+/// The pictures of the Sandbox: the ones of `assets/` (loaded by [Art.Load]), and some made in code (the static
+/// methods).
 struct Art
 {
+    /// The tiles of the platform level, 16 x 16: ground, brick, fence.
+    SpriteSheet Tiles;
+    /// The player of the platform level, 16 x 16: standing, 4 frames running, jumping.
+    SpriteSheet Player;
+    /// A golden font with an outline, 8 x 10 cells.
+    ImageFont Font;
+    /// The rows of the platform level.
+    string[] Level1;
+
+    /// Loads the files of `assets`.
+    static Error<Art> Load(Assets assets)
+    {
+        return Art
+        {
+            Tiles = try assets.LoadSheet("tiles.png", 16, 16),
+            Player = try assets.LoadSheet("player.png", 16, 16),
+            Font = try assets.LoadImageFont("font.png", 8, 10, ImageFont.Ascii, true),
+            Level1 = try assets.LoadLines("level1.txt"),
+        };
+    }
+
     /// The ship, pointing up: `#` hull, `+` windows.
     static Image Ship()
     {
@@ -52,34 +74,6 @@ struct Art
             if (t < 0.5)
                 canvas.FillCircle(cx, 8.0, 2.5 * (1.0 - 2.0 * t) + 0.5, Color.White());
         }
-        return SpriteSheet.Create(image, 16, 16);
-    }
-
-    /// The tiles of the platform level, 16 x 16 each: ground with grass, a brick, a fence.
-    static SpriteSheet Tiles()
-    {
-        var image = Image.Create(48, 16);
-        var canvas = Canvas.Create(image);
-
-        // ground: earth with a few stones, grass on top
-        canvas.FillRect(Rect.Create(0, 0, 16, 16), Color.FromRgb(0x7A4A2Au));
-        canvas.FillRect(Rect.Create(3, 8, 2, 2), Color.FromRgb(0x5C3620u));
-        canvas.FillRect(Rect.Create(10, 12, 3, 2), Color.FromRgb(0x5C3620u));
-        canvas.FillRect(Rect.Create(0, 0, 16, 4), Color.FromRgb(0x4CAF50u));
-        canvas.FillRect(Rect.Create(0, 4, 16, 1), Color.FromRgb(0x2E7D32u));
-
-        // brick: two rows of bricks, the joints shifted by half a brick
-        canvas.FillRect(Rect.Create(16, 0, 16, 16), Color.FromRgb(0x5A2A14u));
-        canvas.FillRect(Rect.Create(17, 1, 14, 6), Color.FromRgb(0xB5562Eu));
-        canvas.FillRect(Rect.Create(16, 9, 7, 6), Color.FromRgb(0xB5562Eu));
-        canvas.FillRect(Rect.Create(24, 9, 8, 6), Color.FromRgb(0xB5562Eu));
-
-        // fence: two posts and two boards; the rest stays transparent
-        var wood = Color.FromRgb(0xC79A5Bu);
-        canvas.FillRect(Rect.Create(34, 4, 3, 12), wood);
-        canvas.FillRect(Rect.Create(43, 4, 3, 12), wood);
-        canvas.FillRect(Rect.Create(32, 6, 16, 2), wood);
-        canvas.FillRect(Rect.Create(32, 11, 16, 2), wood);
         return SpriteSheet.Create(image, 16, 16);
     }
 

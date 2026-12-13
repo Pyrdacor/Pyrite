@@ -72,6 +72,18 @@ struct Node
         return Node { Name = name, Local = Transform2D.Identity(), Visual = TextVisual { Text = text, Font = font, Color = color } };
     }
 
+    /// A node that shows a line of text in an image font, its top left corner at its position; it turns and scales.
+    static Node Label(string name, string text, ImageFont font, Color color)
+    {
+        return Node { Name = name, Local = Transform2D.Identity(), Visual = ImageTextVisual.Create(text, font, color) };
+    }
+
+    /// A node that shows a line of text in an image font, centered on its position (it turns around its middle).
+    static Node CenteredLabel(string name, string text, ImageFont font, Color color)
+    {
+        return Node { Name = name, Local = Transform2D.Identity(), Visual = ImageTextVisual.Centered(text, font, color) };
+    }
+
     /// A node that shows the tile map `map`, its top left corner at its position.
     static Node Tiles(string name, TileMap map)
     {

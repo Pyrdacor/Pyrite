@@ -13,6 +13,7 @@ struct LevelScreen : IScreen<Screen>
     const double Drag = 0.6;          // the part of the speed lost each second
     const double BoxLife = 5.0;       // seconds
 
+    Art Art;
     Scene Scene;
     Handle<Node> PlanetOrbit;
     Handle<Node> Planet;
@@ -28,7 +29,7 @@ struct LevelScreen : IScreen<Screen>
     double DeltaTime;
     Random Random;
 
-    static LevelScreen Create()
+    static LevelScreen Create(Art art)
     {
         var random = Random.Create(7);
         var scene = Scene.Create();
@@ -69,6 +70,7 @@ struct LevelScreen : IScreen<Screen>
 
         var level = LevelScreen
         {
+            Art = art,
             Scene = scene,
             PlanetOrbit = planetOrbit,
             Planet = planet,
@@ -92,7 +94,7 @@ struct LevelScreen : IScreen<Screen>
         DeltaTime = dt;
         if (input.JustPressed(Key.Escape))
         {
-            frame.SwitchTo(TitleScreen.Create());
+            frame.SwitchTo(TitleScreen.Create(Art));
             return;
         }
 

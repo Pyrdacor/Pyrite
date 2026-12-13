@@ -1,0 +1,169 @@
+namespace Pyrite;
+
+/// Where a game's files come from: a folder on disk, the program's own embedded files, or both (the folder first,
+/// so that changed files show without a rebuild, and the embedded copies where the folder is missing). Images are
+/// loaded once: asking again for the same file gives the same image.
+///
+/// Like a `List`, the assets share their cache with their copies.
+///
+/// ```
+/// const ReadOnlySlice<ReadOnlySlice<uint8>> Files = embed("../assets/*.png");
+/// const ReadOnlySlice<string> FileNames = embed_filenames("../assets/*.png");
+///
+/// var assets = Assets.Create("assets", FileNames, Files);
+/// var tiles = try assets.LoadSheet("tiles.png", 16, 16);
+/// var font = try assets.LoadImageFont("font.png", 8, 10, ImageFont.Ascii, true);
+/// ```
+struct Assets
+{
+    /// The folder the files are read from (empty: none, only embedded files).
+    string Folder;
+
+    ReadOnlySlice<string> _names;
+    ReadOnlySlice<ReadOnlySlice<uint8>> _files;
+    Dictionary<string, Image> _images;
+
+    /// The files in `folder`. A relative folder is looked for in the current directory, then next to the program and
+    /// one folder above it (a program in `bin/` finds the `assets` of its project from anywhere).
+    static Assets FromFolder(string folder)
+    {
+        return Assets { Folder = Find(folder), _images = Dictionary<string, Image>.Create() };
+    }
+
+    /// The embedded files `files` with the names `names` (from `embed` and `embed_filenames` with the same pattern).
+    static Assets Embedded(ReadOnlySlice<string> names, ReadOnlySlice<ReadOnlySlice<uint8>> files)
+    {
+        return Assets { Folder = "", _names = names, _files = files, _images = Dictionary<string, Image>.Create() };
+    }
+
+    /// The files in `folder` if it exists (see [Assets.FromFolder]), and the embedded files for any file that is not
+    /// there.
+    static Assets Create(string folder, ReadOnlySlice<string> names, ReadOnlySlice<ReadOnlySlice<uint8>> files)
+    {
+        return Assets { Folder = Find(folder), _names = names, _files = files, _images = Dictionary<string, Image>.Create() };
+    }
+
+    /// The folder `folder` as it is found from the current directory, next to the program or one folder above it;
+    /// empty if it is in none of these places.
+    static string Find(string folder)
+    {
+        if (folder.Length == 0)
+            return "";
+        if (Directory.Exists(folder))
+            return folder;
+        if (Process.ExecutablePath() is string program)
+        {
+            var dir = Path.GetDirectory(program);
+            var beside = Path.Combine(dir, folder);
+            if (Directory.Exists(beside))
+                return beside;
+            var above = Path.Combine(Path.GetDirectory(dir), folder);
+            if (Directory.Exists(above))
+                return above;
+        }
+        return "";
+    }
+
+    /// Whether the file `name` is there (in the folder or embedded).
+    bool Exists(string name)
+    {
+        if (Folder.Length > 0 && File.Exists(Path.Combine(Folder, name)))
+            return true;
+        return _EmbeddedIndex(name) >= 0;
+    }
+
+    /// The bytes of the file `name` (a path relative to the folder; embedded files have no folders).
+    Error<uint8[]> LoadBytes(string name)
+    {
+        if (Folder.Length > 0)
+        {
+            var path = Path.Combine(Folder, name);
+            if (File.Exists(path))
+            {
+                if (File.ReadAllBytes(path) is uint8[] bytes)
+                    return bytes;
+                return error($"cannot read the asset '{path}'");
+            }
+        }
+        int index = _EmbeddedIndex(name);
+        if (index >= 0)
+            return _files[index].ToArray();
+        return error(_Missing(name));
+    }
+
+    /// The text of the file `name` (UTF-8).
+    Error<string> LoadText(string name)
+    {
+        var bytes = try LoadBytes(name);
+        if (Encoding.UTF8().GetString(bytes) is string text)
+            return text;
+        return error($"the asset '{name}' is no UTF-8 text");
+    }
+
+    /// The lines of the text file `name`, without their line ends (the rows of a tile map, for example).
+    Error<string[]> LoadLines(string name)
+    {
+        var text = try LoadText(name);
+        var lines = List<string>.Create();
+        foreach (var line in text.Split('\n'))
+            lines.Add(line.TrimEnd('\r').ToString());
+        // a line end at the end of the file does not start another line
+        if (lines.Count() > 0 && lines[lines.Count() - 1].Length == 0)
+            lines.RemoveAt(lines.Count() - 1);
+        return lines.ToArray();
+    }
+
+    /// The image `name` (PNG, BMP or PPM), loaded once.
+    Error<Image> LoadImage(string name)
+    {
+        if (_images.TryGet(name) is Image cached)
+            return cached;
+        var bytes = try LoadBytes(name);
+        var decoded = Image.Decode(bytes);
+        if (decoded is not Image image)
+            return error($"the asset '{name}': {decoded.Message}");
+        _images.Set(name, image);
+        return image;
+    }
+
+    /// The image `name` as a sprite sheet of frames of `frameWidth` x `frameHeight` pixels.
+    Error<SpriteSheet> LoadSheet(string name, int frameWidth, int frameHeight)
+    {
+        var image = try LoadImage(name);
+        return SpriteSheet.Create(image, frameWidth, frameHeight);
+    }
+
+    /// The image `name` as a font (see [ImageFont.Create]).
+    Error<ImageFont> LoadImageFont(string name, int cellWidth, int cellHeight, string characters, bool proportional)
+    {
+        var image = try LoadImage(name);
+        return ImageFont.Create(image, cellWidth, cellHeight, characters, proportional);
+    }
+
+    /// A font of the standard library from the text file `name` (see `Font.Parse`: a line with the character, then
+    /// `height` lines of `#` and `.`).
+    Error<Font> LoadFont(string name, int width, int height)
+    {
+        var text = try LoadText(name);
+        return Font.Parse(text.Split('\n'), width, height);
+    }
+
+    // ---- internals ----
+
+    int _EmbeddedIndex(string name)
+    {
+        for (var i = 0; i < _names.Length; i += 1)
+        {
+            if (_names[i] == name)
+                return i;
+        }
+        return -1;
+    }
+
+    string _Missing(string name)
+    {
+        if (Folder.Length > 0)
+            return $"the asset '{name}' is neither in '{Folder}' nor embedded";
+        return $"the asset '{name}' is not there";
+    }
+}

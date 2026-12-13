@@ -2,7 +2,8 @@
 
 A game framework for [CShift](https://github.com/Robert-Schneckenhaus/CShift). It builds on CShift's standard
 library (window, input, canvas, images) and adds scenes with a scene graph, 2D transformations that children inherit
-from their parents, a camera, tile maps with collisions, and a game loop.
+from their parents, a camera, tile maps with collisions, assets from files (or embedded in the program), image fonts,
+and a game loop.
 
 2D comes first; a 3D renderer in the style of the early 90s (rays cast through a map with floors and ceilings of
 different heights, billboards for objects) is planned on top of the same scenes.
@@ -61,7 +62,7 @@ Error<int> Main()
 - **Scene**: a graph of nodes under one root, a `Camera2D` and a background color. Nodes are kept in a `SlotMap`
   and reached by `Handle<Node>`; a handle of a removed node is recognised as stale.
 - **Node**: a `Transform2D` (position, rotation, scale) relative to its parent, a `Visual` (sprite, animated sprite,
-  rectangle, circle, text, tile map or nothing), a layer and a hidden flag. Nodes are values: change them through the scene
+  rectangle, circle, text, image text, tile map or nothing), a layer and a hidden flag. Nodes are values: change them through the scene
   (`SetPosition`, `Rotate`, `SetScale`, ...) or with `Get`/`Set`.
 - **Animations**: an `AnimatedSpriteVisual` plays a `SpriteAnimation` (frames of a `SpriteSheet`, looping or once).
   `scene.Update(frame.DeltaTime)` advances all of them; `scene.Play(node, walk)` switches (an animation of the same
@@ -87,6 +88,25 @@ Error<int> Main()
   player = move.Box;
   if (move.HitBottom) velocity.Y = 0.0;
   ```
+- **Assets**: images, sprite sheets, fonts and text files by name, from a folder or from the program's own embedded
+  files; `Assets.Create(folder, names, files)` takes the folder first (changed files show without a rebuild) and the
+  embedded copies for what is missing. A relative folder is also found next to the program and one folder above it.
+  Every image is loaded once. Errors name the file.
+
+  ```csharp
+  const ReadOnlySlice<ReadOnlySlice<uint8>> Files = embed("../assets/*");
+  const ReadOnlySlice<string> Names = embed_filenames("../assets/*");
+
+  var assets = Assets.Create("assets", Names, Files);
+  var hero = try assets.LoadSheet("hero.png", 16, 16);
+  var font = try assets.LoadImageFont("font.png", 8, 10, ImageFont.Ascii, true);
+  var level = try assets.LoadLines("level1.txt");
+  ```
+- **ImageFont**: a font from an image: characters in a grid of cells, in the order of a string (`ImageFont.Ascii`
+  for the usual font images). Glyphs keep their colors (outlines, gradients) and are multiplied with the text's
+  color; a proportional font measures each glyph by its pixels. `renderer.DrawText(font, x, y, text, color)` for a
+  HUD; `Node.Label(name, text, font, color)` and `Node.CenteredLabel(...)` make text that turns and scales with its
+  node; `scene.SetText(node, text)` changes it.
 - **Renderer2D**: draws a scene into the picture of the game: sorted by layer, then in the order of the graph.
   Sprites and rectangles can be turned and scaled freely. `renderer.Canvas` draws directly (a HUD).
 - **App / IScreen / Frame**: `App.Run` opens the window and calls `Update` and `Draw` of the current screen once a
