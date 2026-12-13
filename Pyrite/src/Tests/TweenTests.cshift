@@ -1,0 +1,201 @@
+namespace Pyrite;
+
+bool _Near(double a, double b)
+{
+    return Math.Abs(a - b) < 1e-9;
+}
+
+test "every curve starts at 0 and ends at 1"
+{
+    for (var i = 0; i < Enum<Ease>.Count; i += 1)
+    {
+        var ease = Enum<Ease>.Values[i];
+        Assert.True(_Near(0.0, Easing.Apply(ease, 0.0)));
+        Assert.True(_Near(1.0, Easing.Apply(ease, 1.0)));
+    }
+    Assert.True(_Near(0.5, Easing.Apply(Ease.InOutQuad, 0.5)));
+    Assert.True(_Near(0.25, Easing.Apply(Ease.InQuad, 0.5)));
+    Assert.True(Easing.Apply(Ease.OutBack, 0.8) > 1.0);    // overshoots
+    Assert.True(_Near(1.0, Easing.Apply(Ease.Linear, 3.0)));   // clamped
+}
+
+test "a timer goes off once"
+{
+    var timer = Timer.After(1.0);
+    Assert.False(timer.Update(0.5));
+    Assert.True(_Near(0.5, timer.Progress()));
+    Assert.True(timer.Update(0.6));
+    Assert.True(timer.IsDone());
+    Assert.False(timer.Update(5.0));
+    Assert.Equal(1, timer.Count);
+    timer.Restart();
+    Assert.False(timer.IsDone());
+    Assert.True(timer.Update(1.0));
+}
+
+test "a repeating timer goes off as often as its time fits"
+{
+    var timer = Timer.Every(0.25);
+    Assert.Equal(4, timer.Advance(1.1));
+    Assert.True(Math.Abs(timer.Time - 0.1) < 1e-9);
+    timer.Paused = true;
+    Assert.Equal(0, timer.Advance(1.0));
+    Assert.False(timer.IsDone());
+}
+
+test "a tween moves a node from where it is"
+{
+    var scene = Scene.Create();
+    var node = scene.Add(Node.Group("n").At(10.0, 0.0));
+    var tween = scene.Start(Tween.MoveTo(node, Vector2.Create(30.0, 20.0), 1.0));
+    scene.Update(0.5);
+    Assert.True(_Near(20.0, scene.Position(node).X));
+    Assert.True(_Near(10.0, scene.Position(node).Y));
+    Assert.True(scene.IsRunning(tween));
+    Assert.True(scene.IsTweening(node));
+    scene.Update(0.6);
+    Assert.True(_Near(30.0, scene.Position(node).X));
+    Assert.False(scene.IsRunning(tween));
+    Assert.Equal(0, scene.TweenCount());
+}
+
+test "a delayed tween starts from the value the node has then"
+{
+    var scene = Scene.Create();
+    var node = scene.Add(Node.Group("n"));
+    scene.Start(Tween.MoveBy(node, Vector2.Create(10.0, 0.0), 1.0).Delayed(0.5));
+    scene.Update(0.25);
+    scene.SetPosition(node, 100.0, 0.0);   // moved during the delay
+    scene.Update(0.25);
+    Assert.True(_Near(100.0, scene.Position(node).X));
+    scene.Update(1.0);
+    Assert.True(_Near(110.0, scene.Position(node).X));
+}
+
+test "a yoyo goes there and back"
+{
+    var scene = Scene.Create();
+    var node = scene.Add(Node.Group("n"));
+    var tween = scene.Start(Tween.FadeTo(node, 0.0, 1.0).Yoyo());
+    scene.Update(1.0);
+    Assert.True(scene.Opacity(node) < 0.01);
+    scene.Update(0.5);
+    Assert.True(Math.Abs(scene.Opacity(node) - 0.5) < 0.01);
+    scene.Update(0.5);
+    Assert.True(_Near(1.0, scene.Opacity(node)));
+    Assert.False(scene.IsRunning(tween));
+}
+
+test "then plays one after another and passes on the time that is left"
+{
+    var scene = Scene.Create();
+    var node = scene.Add(Node.Group("n"));
+    scene.Start(Tween.MoveTo(node, Vector2.Create(10.0, 0.0), 1.0)
+        .Then(Tween.MoveTo(node, Vector2.Create(10.0, 10.0), 1.0))
+        .Then(Tween.RotateBy(node, 1.0, 1.0)));
+    scene.Update(1.5);
+    Assert.True(_Near(10.0, scene.Position(node).X));
+    Assert.True(_Near(5.0, scene.Position(node).Y));
+    Assert.True(_Near(0.0, scene.Rotation(node)));
+    scene.Update(1.0);
+    Assert.True(_Near(10.0, scene.Position(node).Y));
+    Assert.True(_Near(0.5, scene.Rotation(node)));
+    scene.Update(1.0);
+    Assert.True(_Near(1.0, scene.Rotation(node)));
+    Assert.Equal(0, scene.TweenCount());
+}
+
+test "a tween can remove its node at the end, and tweens of removed nodes stop"
+{
+    var scene = Scene.Create();
+    var node = scene.Add(Node.Group("n"));
+    var child = scene.Add(node, Node.Group("child"));
+    scene.Start(Tween.Wait(node, 1.0).ThenRemove());
+    var spin = scene.Start(Tween.RotateBy(child, 10.0, 5.0));
+    scene.Update(1.0);
+    Assert.False(scene.Contains(node));
+    Assert.False(scene.IsRunning(spin));
+    scene.Update(0.1);
+    Assert.Equal(0, scene.TweenCount());
+}
+
+test "stop leaves a node where it is, finish jumps to the end"
+{
+    var scene = Scene.Create();
+    var a = scene.Add(Node.Group("a"));
+    var b = scene.Add(Node.Group("b"));
+    var stopped = scene.Start(Tween.ScaleTo(a, 3.0, 1.0).Forever());
+    scene.Update(0.5);
+    scene.Stop(stopped);
+    scene.Update(0.5);
+    Assert.True(_Near(2.0, scene.Scale(a).X));
+
+    var finished = scene.Start(Tween.MoveTo(b, Vector2.Create(8.0, 0.0), 1.0).ThenHide()
+        .Then(Tween.MoveTo(b, Vector2.Create(8.0, 8.0), 1.0)));
+    scene.Finish(finished);
+    Assert.True(_Near(8.0, scene.Position(b).X));
+    Assert.False(scene.IsVisible(b));
+    Assert.Equal(1, scene.TweenCount());   // what follows has started
+}
+
+test "a paused tween waits, a tween without a node is a timer of the scene"
+{
+    var scene = Scene.Create();
+    var node = scene.Add(Node.Group("n"));
+    var tween = scene.Start(Tween.MoveTo(node, Vector2.Create(10.0, 0.0), 1.0));
+    scene.SetPaused(tween, true);
+    scene.Update(0.5);
+    Assert.True(_Near(0.0, scene.Position(node).X));
+    scene.SetPaused(tween, false);
+    scene.Update(0.5);
+    Assert.True(_Near(5.0, scene.Position(node).X));
+
+    var timer = scene.Start(Tween.Wait(new(), 1.0));
+    scene.Update(0.9);
+    Assert.True(scene.IsRunning(timer));
+    scene.Update(0.2);
+    Assert.False(scene.IsRunning(timer));
+}
+
+test "a tint goes from color to color"
+{
+    var scene = Scene.Create();
+    var node = scene.Add(Node.Group("n"));
+    scene.Start(Tween.TintTo(node, Color.FromRgb(0x000000u), 1.0).From(Color.FromRgb(0xFF0000u)));
+    scene.Update(0.5);
+    var tint = scene.Tint(node);
+    Assert.Equal(128, (int)tint.R);
+    Assert.Equal(0, (int)tint.G);
+    Assert.Equal(255, (int)tint.A);
+}
+
+test "a faded parent fades its children"
+{
+    var renderer = Renderer2D.Create(8, 8);
+    var scene = Scene.Create();
+    var parent = scene.Add(Node.Group("p").At(4.0, 4.0));
+    scene.Add(parent, Node.Rectangle("r", 8.0, 8.0, Color.White()));
+    scene.SetOpacity(parent, 0.5);
+    renderer.Draw(scene);
+    Assert.Equal(0xFF808080u, _At(renderer, 1, 1));
+    scene.SetOpacity(parent, 0.0);
+    renderer.Draw(scene);
+    Assert.Equal(_Black, _At(renderer, 1, 1));
+}
+
+test "a tint colors sprites, text and tiles"
+{
+    var renderer = Renderer2D.Create(8, 8);
+    var scene = Scene.Create();
+    var sprite = scene.Add(Node.Sprite("s", Image.Create(8, 8, Color.White())).At(4.0, 4.0));
+    scene.SetTint(sprite, Color.Red());
+    renderer.Draw(scene);
+    Assert.Equal(_Red, _At(renderer, 3, 3));
+
+    var tiles = TileMap.FromRows(["#"], ".#", SpriteSheet.Create(Image.Create(8, 8, Color.White()), 8, 8));
+    var scene2 = Scene.Create();
+    var map = scene2.Add(Node.Tiles("m", tiles));
+    scene2.SetTint(map, Color.Blue());
+    renderer.Draw(scene2);
+    Assert.Equal(_Blue, _At(renderer, 7, 7));
+}

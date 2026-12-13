@@ -46,10 +46,10 @@ struct Renderer2D
             Canvas.Clear(scene.Background);
         var view = scene.Camera.View(Screen.Width, Screen.Height);
         _items.Clear();
-        _Collect(scene, scene.Root(), view, 0);
+        _Collect(scene, scene.Root(), view, 0, 0xFFFFFFFFu);
         _items.Sort();
         foreach (var item in _items)
-            _DrawNode(scene.Get(item.Node), item.World);
+            _DrawNode(scene.Get(item.Node), item.World, item.Tint);
     }
 
     /// Draws the part `source` of `image` with the transformation `matrix` (from the pixels of the part to the
@@ -162,14 +162,22 @@ struct Renderer2D
     /// the screen).
     void DrawTileMap(const ref TileMap map, Matrix2D matrix)
     {
-        if (map.Columns == 0 || map.Rows == 0)
+        DrawTileMap(map, matrix, Color.White());
+    }
+
+    /// Draws the cells of `map` like the other `DrawTileMap`, every pixel multiplied with `tint`.
+    void DrawTileMap(const ref TileMap map, Matrix2D matrix, Color tint)
+    {
+        if (map.Columns == 0 || map.Rows == 0 || tint.A == 0)
             return;
+        uint32 tintArgb = tint.ToArgb();
+        bool tinted = tintArgb != 0xFFFFFFFFu;
         if (matrix.Inverse() is not Matrix2D inverse)
             return;
         var sheet = map.Tiles;
         int tw = map.TileWidth;
         int th = map.TileHeight;
-        if (matrix.IsTranslationOnly())
+        if (matrix.IsTranslationOnly() && !tinted)
         {
             // whole tiles, copied row by row; one rounded offset for all, so no gaps open between them
             int ox = (int)Math.Ceiling(matrix.Tx - 0.5);
@@ -221,7 +229,8 @@ struct Renderer2D
                     if (tile > 0 && tile <= frames.Length)
                     {
                         var frame = frames[tile - 1];
-                        _BlendPixel(pixels, row + x, texels[(frame.Y + mv % th) * imageWidth + frame.X + mu % tw]);
+                        uint32 texel = texels[(frame.Y + mv % th) * imageWidth + frame.X + mu % tw];
+                        _BlendPixel(pixels, row + x, tinted ? _Tint(texel, tintArgb) : texel);
                     }
                 }
                 u += inverse.A;
@@ -289,20 +298,23 @@ struct Renderer2D
         return q;
     }
 
-    // walks the graph below 'node' and gathers the shown nodes with their matrices (world to screen included)
-    void _Collect(const ref Scene scene, Handle<Node> node, Matrix2D parentMatrix, int parentLayer)
+    // walks the graph below 'node' and gathers the shown nodes with their matrices (world to screen included) and
+    // their tints (the parents' multiplied in)
+    void _Collect(const ref Scene scene, Handle<Node> node, Matrix2D parentMatrix, int parentLayer, uint32 parentTint)
     {
         var n = scene.Get(node);
-        if (n.Hidden)
+        uint32 tint = _Tint(n.Tint.ToArgb(), parentTint);
+        // hidden, or faded out completely: nothing of it or below it shows
+        if (n.Hidden || (tint >> 24) == 0u)
             return;
         var matrix = parentMatrix.Multiply(n.Local.ToMatrix());
         int layer = parentLayer + n.Layer;
         if (_Shows(n.Visual))
-            _items.Add(_DrawItem { Node = node, World = matrix, Layer = layer, Order = _items.Count() });
+            _items.Add(_DrawItem { Node = node, World = matrix, Layer = layer, Order = _items.Count(), Tint = tint });
         var child = n.FirstChild;
         while (!child.IsNone())
         {
-            _Collect(scene, child, matrix, layer);
+            _Collect(scene, child, matrix, layer, tint);
             child = scene.Get(child).NextSibling;
         }
     }
@@ -323,36 +335,45 @@ struct Renderer2D
         return false;
     }
 
-    void _DrawNode(const ref Node node, Matrix2D matrix)
+    void _DrawNode(const ref Node node, Matrix2D matrix, uint32 tint)
     {
+        var tintColor = Color.FromArgb(tint);
         switch (node.Visual)
         {
             case SpriteVisual sprite:
-                DrawImage(sprite.Image, sprite.Source, matrix.Multiply(Matrix2D.Translation(-sprite.Origin.X, -sprite.Origin.Y)), sprite.Flip);
+                DrawImage(sprite.Image, sprite.Source, matrix.Multiply(Matrix2D.Translation(-sprite.Origin.X, -sprite.Origin.Y)), sprite.Flip, tintColor);
                 break;
             case AnimatedSpriteVisual animated:
                 var origin = Matrix2D.Translation(-animated.Origin.X, -animated.Origin.Y);
-                DrawImage(animated.Sheet.Image, animated.Sheet.Frame(animated.Frame()), matrix.Multiply(origin), animated.Flip);
+                DrawImage(animated.Sheet.Image, animated.Sheet.Frame(animated.Frame()), matrix.Multiply(origin), animated.Flip, tintColor);
                 break;
             case RectVisual rect:
-                FillRect(matrix.Multiply(Matrix2D.Translation(-rect.Origin.X, -rect.Origin.Y)), rect.Width, rect.Height, rect.Color);
+                FillRect(matrix.Multiply(Matrix2D.Translation(-rect.Origin.X, -rect.Origin.Y)), rect.Width, rect.Height, _Times(rect.Color, tint));
                 break;
             case CircleVisual circle:
                 var center = matrix.Offset();
                 double scale = Math.Sqrt(Math.Abs(matrix.Determinant()));
-                Canvas.FillCircle(center.X, center.Y, circle.Radius * scale, circle.Color);
+                Canvas.FillCircle(center.X, center.Y, circle.Radius * scale, _Times(circle.Color, tint));
                 break;
             case TextVisual text:
                 var p = matrix.Offset().ToPoint();
-                Canvas.Text(text.Font, p.X, p.Y, text.Text, text.Color);
+                Canvas.Text(text.Font, p.X, p.Y, text.Text, _Times(text.Color, tint));
                 break;
             case ImageTextVisual label:
-                DrawText(label.Font, matrix.Multiply(Matrix2D.Translation(-label.Origin.X, -label.Origin.Y)), label.Text, label.Color);
+                DrawText(label.Font, matrix.Multiply(Matrix2D.Translation(-label.Origin.X, -label.Origin.Y)), label.Text, _Times(label.Color, tint));
                 break;
             case TileMapVisual tiles:
-                DrawTileMap(tiles.Map, matrix);
+                DrawTileMap(tiles.Map, matrix, tintColor);
                 break;
         }
+    }
+
+    // a color multiplied with a tint 0xAARRGGBB
+    static Color _Times(Color color, uint32 tint)
+    {
+        if (tint == 0xFFFFFFFFu)
+            return color;
+        return Color.FromArgb(_Tint(color.ToArgb(), tint));
     }
 
     // the pixels that the rectangle (0, 0, width, height) of the space of 'matrix' can cover, within the clip
@@ -410,6 +431,7 @@ struct _DrawItem : IComparable<_DrawItem>
     Matrix2D World;
     int Layer;
     int Order;
+    uint32 Tint;
 
     int CompareTo(_DrawItem other)
     {

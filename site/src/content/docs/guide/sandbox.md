@@ -2,7 +2,7 @@
 title: The Sandbox
 description: The sample game of the repository and where to find each feature in it.
 sidebar:
-  order: 9
+  order: 10
 ---
 
 The [Sandbox](https://github.com/Pyrdacor/Pyrite/tree/main/Sandbox) is a small game that uses everything in Pyrite.
@@ -12,9 +12,9 @@ Build it with `cshiftc build Sandbox` and run `Sandbox/bin/Sandbox`.
 
 | Screen | Shows | Source |
 |---|---|---|
-| Title | an image font that sways and scales, a ring of turning squares | `TitleScreen.cshift` |
-| Solar system | nested transformations (sun, planet, moon), a ship with a turret and a flame, a camera that follows, zooms and turns, boxes that explode | `LevelScreen.cshift` |
-| Platforms | a tile map from text, collision, an animated player, coins, a camera that stays inside the level | `PlatformScreen.cshift` |
+| Title | an image font that pops up (a tween) and sways, a hint that pulses, a ring of turning squares | `TitleScreen.cshift` |
+| Solar system | nested transformations (sun, planet, moon), a ship with a turret and a flame, a camera that follows, zooms and turns, boxes with a fuse (a timer) that pop up, flash and explode | `LevelScreen.cshift` |
+| Platforms | a tile map from text, collision, an animated player, coins that float away when collected, a camera that stays inside the level | `PlatformScreen.cshift` |
 
 ## Its keys
 

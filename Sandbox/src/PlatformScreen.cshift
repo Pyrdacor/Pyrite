@@ -167,8 +167,11 @@ struct PlatformScreen : IScreen<Screen>
             var coin = Coins[i];
             if (coin.Box.Intersects(Body))
             {
-                Scene.Remove(coin.Node);
+                // a collected coin turns to the front, floats up and fades out; the last tween removes it
                 Coins.RemoveAt(i);
+                Scene.Start(Tween.ScaleTo(coin.Node, 1.4, 0.25).Eased(Ease.OutBack));
+                Scene.Start(Tween.MoveBy(coin.Node, Vector2.Create(0.0, -18.0), 0.5).Eased(Ease.OutQuad));
+                Scene.Start(Tween.FadeTo(coin.Node, 0.0, 0.5).Eased(Ease.InQuad).ThenRemove());
                 continue;
             }
             // the coins spin: their width swings between full and nothing
@@ -186,5 +189,9 @@ struct PlatformScreen : IScreen<Screen>
     {
         Body = Box.Centered(Start, PlayerWidth, PlayerHeight);
         Velocity = Vector2.Zero();
+        // the player blinks for a moment where it starts again
+        Scene.StopTweens(Player);
+        Scene.SetOpacity(Player, 1.0);
+        Scene.Start(Tween.FadeTo(Player, 0.15, 0.08).Yoyo().Repeated(8));
     }
 }

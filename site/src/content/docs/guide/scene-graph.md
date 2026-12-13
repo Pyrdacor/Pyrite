@@ -78,6 +78,12 @@ Rotations are in radians, clockwise on the screen (y points down). `scene.WorldP
 `scene.ToWorld(node, point)` and `scene.FromWorld(node, point)` convert between a node's space and the world;
 `scene.SetParentKeepWorld(node, newParent)` moves a node to another parent without moving it on the screen.
 
+## Opacity and tint
+
+A node's `Tint` multiplies its colors and those of its children: `scene.SetOpacity(node, 0.5)` makes a node and
+everything below it half transparent, `scene.SetTint(node, Color.Red())` makes it red. [Tweens](../tweens-and-timers/)
+fade and tint over time.
+
 ## Drawing order
 
 Nodes are drawn by **layer** first (`OnLayer`, `SetLayer`; relative to the parent's layer, higher is on top), then in

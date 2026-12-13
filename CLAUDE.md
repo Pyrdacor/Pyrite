@@ -45,6 +45,10 @@ generated from the `///` comments (`cshiftc doc` rejects `@error` with free text
   never for keys; the Sandbox's keys are `DefaultControls()` changed by `assets/controls.txt` and live in `Art.Controls`.
   Hints on the screen are made from the bindings, so they follow a rebinding. The mouse wheel stays raw input
   (notches, not held).
+- Tweens live in the scene (`SlotMap<Tween>`, `Handle<Tween>`) and play in `Scene.Update`; a tween takes its start
+  value when it begins (after its delay), and its fields that the scene needs are public with `@internal` (privacy is
+  per struct). Nodes have a `Tint` (set to white by the factories) that the renderer multiplies down the tree; a node
+  made with `Node { ... }` directly is invisible until its `Tint` is set. `Timer` is a plain value for screens.
 - Checking what a window program draws without a screen: render screens into `Renderer2D.Screen` from a small
   program and `Image.Save` them as PNG (a scratch project can list single source files of the Sandbox).
 

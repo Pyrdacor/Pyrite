@@ -31,9 +31,15 @@ struct TitleScreen : IScreen<Screen>
         var font = Font.Tiny5x7();
         var keys = art.Controls;
         string hint = $"{KeyName(keys, Action.Start)}: SPACE   {KeyName(keys, Action.Platforms)}: PLATFORMS   {KeyName(keys, Action.Back)}: QUIT";
-        scene.Add(Node.Label("hint", hint, font, Color.White())
+        var hintNode = scene.Add(Node.Label("hint", hint, font, Color.White())
             .At((double)(Width - font.Measure(hint)) / 2.0, 160.0)
             .OnLayer(1));
+
+        // the title pops up, then the hint fades in and pulses
+        scene.SetOpacity(hintNode, 0.0);
+        scene.Start(Tween.ScaleTo(title, 3.0, 0.7).From(0.0).Eased(Ease.OutBack)
+            .Then(Tween.FadeTo(hintNode, 1.0, 0.3))
+            .Then(Tween.FadeTo(hintNode, 0.35, 0.9).Eased(Ease.InOutSine).Yoyo().Forever()));
 
         return TitleScreen { Art = art, Scene = scene, Ring = ring, Title = title };
     }
@@ -53,6 +59,7 @@ struct TitleScreen : IScreen<Screen>
             Scene.Rotate(square, -2.0 * frame.DeltaTime);
         Scene.SetScale(Ring, 1.0 + 0.1 * Math.Sin(frame.Time * 2.0));
         Scene.SetRotation(Title, 0.06 * Math.Sin(frame.Time * 1.5));
+        Scene.Update(frame.DeltaTime);   // the tweens
     }
 
     void Draw(ref Renderer2D renderer)

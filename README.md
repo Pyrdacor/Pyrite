@@ -3,7 +3,7 @@
 A game framework for [CShift](https://github.com/Robert-Schneckenhaus/CShift). It builds on CShift's standard
 library (window, input, canvas, images) and adds scenes with a scene graph, 2D transformations that children inherit
 from their parents, a camera, tile maps with collisions, assets from files (or embedded in the program), image fonts,
-input actions that the player can rebind, and a game loop.
+input actions that the player can rebind, tweens and timers, and a game loop.
 
 **Documentation:** [pyrdacor.github.io/Pyrite](https://pyrdacor.github.io/Pyrite/) — a guide and the API reference.
 
@@ -130,6 +130,17 @@ Error<int> Main()
   var actions = controls.Read(frame.Input);
   velocity.X = actions.Axis(Action.Left, Action.Right) * speed;
   if (actions.JustPressed(Action.Jump)) ...
+  ```
+- **Tweens and timers**: `scene.Start(Tween.MoveTo(node, target, seconds))` changes a node over time — `MoveTo`/`By`,
+  `RotateTo`/`By`, `ScaleTo`, `FadeTo`, `TintTo`, `Wait` — along an `Ease` curve (`OutBack`, `InOutSine`, ...), with
+  `Delayed`, `Repeated`, `Forever`, `Yoyo`, `ThenRemove` and `Then(next)`; `scene.Update(dt)` plays them. Every node has
+  a `Tint` that multiplies its colors and its children's (`SetOpacity` fades a whole group). A `Timer` (`After`,
+  `Every`) is a plain value for things that happen later.
+
+  ```csharp
+  Scene.Start(Tween.MoveBy(coin, Vector2.Create(0.0, -18.0), 0.5).Eased(Ease.OutQuad));
+  Scene.Start(Tween.FadeTo(coin, 0.0, 0.5).ThenRemove());
+  if (spawn.Update(frame.DeltaTime)) SpawnEnemy();
   ```
 - **Renderer2D**: draws a scene into the picture of the game: sorted by layer, then in the order of the graph.
   Sprites and rectangles can be turned and scaled freely. `renderer.Canvas` draws directly (a HUD).

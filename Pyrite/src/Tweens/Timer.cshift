@@ -1,0 +1,100 @@
+namespace Pyrite;
+
+/// Counts down time: something happens after a while ([Timer.After]: a fuse) or again and again ([Timer.Every]: a
+/// spawner). It is a plain value that a screen keeps in a field and advances once a frame:
+///
+/// ```
+/// Timer Spawn = Timer.Every(1.5);
+///
+/// void Update(ref Frame<Screen> frame)
+/// {
+///     if (Spawn.Update(frame.DeltaTime))
+///         _SpawnEnemy();
+/// }
+/// ```
+///
+/// For things that happen to a node after a while (remove it, hide it) a [Tween] can do the work: `Tween.Wait`.
+struct Timer
+{
+    /// The seconds from the start to the moment it goes off (each time, for a repeating timer).
+    double Duration;
+    /// The seconds since the start, or since it last went off (for a repeating timer).
+    double Time;
+    /// Whether it starts again each time it goes off.
+    bool Repeating;
+    /// Stops the time.
+    bool Paused;
+    /// How often it went off since the start.
+    int Count;
+
+    /// A timer that goes off once, `seconds` from now.
+    static Timer After(double seconds)
+    {
+        return Timer { Duration = seconds };
+    }
+
+    /// A timer that goes off every `seconds`.
+    static Timer Every(double seconds)
+    {
+        return Timer { Duration = seconds, Repeating = true };
+    }
+
+    /// Lets `seconds` pass (unless paused); true when the timer went off in that time.
+    bool Update(double seconds)
+    {
+        return Advance(seconds) > 0;
+    }
+
+    /// Lets `seconds` pass (unless paused) and returns how often the timer went off in that time: a repeating timer
+    /// can go off several times in a long frame, a timer that went off once and does not repeat never again.
+    int Advance(double seconds)
+    {
+        if (Paused || IsDone())
+            return 0;
+        Time += seconds;
+        if (Time < Duration)
+            return 0;
+        if (!Repeating || Duration <= 0.0)
+        {
+            // a repeating timer without a duration goes off once a frame, not endlessly
+            Time = Repeating ? 0.0 : Duration;
+            Count += 1;
+            return 1;
+        }
+        int times = 0;
+        while (Time >= Duration)
+        {
+            Time -= Duration;
+            times += 1;
+        }
+        Count += times;
+        return times;
+    }
+
+    /// Whether a timer that does not repeat has gone off.
+    bool IsDone()
+    {
+        return !Repeating && Count > 0;
+    }
+
+    /// The part of the time to the next moment it goes off that has passed: 0 at the start, 1 when it goes off.
+    double Progress()
+    {
+        if (Duration <= 0.0)
+            return 1.0;
+        return Math.Clamp(Time / Duration, 0.0, 1.0);
+    }
+
+    /// The seconds until it goes off (0 once a timer that does not repeat has).
+    double Remaining()
+    {
+        return Math.Max(Duration - Time, 0.0);
+    }
+
+    /// Starts it again from 0 (also a timer that went off and does not repeat).
+    void Restart()
+    {
+        Time = 0.0;
+        Count = 0;
+    }
+}

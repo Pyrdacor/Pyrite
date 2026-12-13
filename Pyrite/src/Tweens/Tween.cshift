@@ -1,0 +1,296 @@
+namespace Pyrite;
+
+/// What a [Tween] changes on its node.
+enum TweenProperty : int32
+{
+    /// Nothing: the tween only waits (`Tween.Wait`), for its end action or the tweens after it.
+    None,
+    /// The position relative to the parent.
+    Position,
+    /// The rotation relative to the parent, in radians.
+    Rotation,
+    /// The scale relative to the parent.
+    Scale,
+    /// The alpha of the node's tint: 1 is opaque, 0 invisible (with its children).
+    Opacity,
+    /// The tint: the color that multiplies the node's colors and its children's.
+    Tint
+}
+
+/// What happens to the node when a [Tween] has ended.
+enum TweenEnd : int32
+{
+    /// It stays as the tween left it.
+    Keep,
+    /// It is hidden.
+    Hide,
+    /// It is removed from the scene, with its children.
+    Remove
+}
+
+/// A change of a node over time: it moves, turns, scales, fades or changes its tint from where it is to a target,
+/// along an [Ease] curve. Make one with a factory, adjust it, and start it with [Scene.Start]; `Scene.Update` then
+/// plays it.
+///
+/// ```
+/// // a collected coin floats up and fades out, then it is removed
+/// Scene.Start(Tween.MoveBy(coin, Vector2.Create(0.0, -16.0), 0.4).Eased(Ease.OutQuad));
+/// Scene.Start(Tween.FadeTo(coin, 0.0, 0.4).ThenRemove());
+///
+/// // the title pops up, then a hint blinks forever
+/// Scene.Start(Tween.ScaleTo(title, 3.0, 0.6).From(0.0).Eased(Ease.OutBack)
+///     .Then(Tween.FadeTo(hint, 0.2, 0.8).Eased(Ease.InOutSine).Yoyo().Forever()));
+/// ```
+///
+/// A tween starts from the value the node has when it starts (after its delay), unless `From` sets a start. Several
+/// tweens play at the same time when they are started together; `Then` plays one after another.
+struct Tween
+{
+    /// The node it changes.
+    Handle<Node> Node;
+    /// What it changes.
+    TweenProperty Property;
+    /// The seconds of one play.
+    double Duration;
+    /// The curve of the way.
+    Ease Ease;
+    /// The seconds it waits before it starts.
+    double Delay;
+    /// How often it plays: 0 and 1 once, -1 forever.
+    int Plays;
+    /// Every second play goes back to the start (a blink, a swing).
+    bool Back;
+    /// What happens to the node at the end.
+    TweenEnd End;
+    /// The seconds since it was started, the delay included.
+    double Time;
+
+    /// Stops the time ([Scene.SetPaused]).
+    bool Paused;
+    /// The value at the start: a position or a scale; a rotation or an opacity in `X`.
+    Vector2 StartValue;
+    /// The value at the end (an amount to add to the start while `Relative` and it has not begun).
+    Vector2 EndValue;
+    /// The tint at the start.
+    Color StartColor;
+    /// The tint at the end.
+    Color EndColor;
+    /// @internal `From` gave the start; otherwise the node's value when it begins.
+    bool HasStart;
+    /// @internal `EndValue` is an amount to add to the start.
+    bool Relative;
+    /// @internal It has begun: the start values are set.
+    bool Begun;
+    /// @internal The tweens that start when this one ends.
+    Tween[] Following;
+
+    // ---- what it changes ----
+
+    /// Moves `node` to `position` (relative to its parent) in `seconds`.
+    static Tween MoveTo(Handle<Node> node, Vector2 position, double seconds)
+    {
+        return _Make(node, TweenProperty.Position, seconds, position);
+    }
+
+    /// Moves `node` by `delta` (in its parent's space) in `seconds`.
+    static Tween MoveBy(Handle<Node> node, Vector2 delta, double seconds)
+    {
+        var tween = _Make(node, TweenProperty.Position, seconds, delta);
+        tween.Relative = true;
+        return tween;
+    }
+
+    /// Turns `node` to the rotation `radians` in `seconds` (the long way round if that is shorter in numbers: give a
+    /// target near the start).
+    static Tween RotateTo(Handle<Node> node, double radians, double seconds)
+    {
+        return _Make(node, TweenProperty.Rotation, seconds, Vector2.Create(radians, radians));
+    }
+
+    /// Turns `node` by `radians` (clockwise on the screen) in `seconds`.
+    static Tween RotateBy(Handle<Node> node, double radians, double seconds)
+    {
+        var tween = _Make(node, TweenProperty.Rotation, seconds, Vector2.Create(radians, radians));
+        tween.Relative = true;
+        return tween;
+    }
+
+    /// Scales `node` to `factor` in both directions in `seconds`.
+    static Tween ScaleTo(Handle<Node> node, double factor, double seconds)
+    {
+        return _Make(node, TweenProperty.Scale, seconds, Vector2.Create(factor, factor));
+    }
+
+    /// Scales `node` to `scale` (x and y) in `seconds`.
+    static Tween ScaleTo(Handle<Node> node, Vector2 scale, double seconds)
+    {
+        return _Make(node, TweenProperty.Scale, seconds, scale);
+    }
+
+    /// Fades `node` with its children to `opacity` (1 opaque, 0 invisible) in `seconds`.
+    static Tween FadeTo(Handle<Node> node, double opacity, double seconds)
+    {
+        return _Make(node, TweenProperty.Opacity, seconds, Vector2.Create(opacity, opacity));
+    }
+
+    /// Changes the tint of `node` (and so of its children) to `color` in `seconds`: a red flash, a darker night.
+    static Tween TintTo(Handle<Node> node, Color color, double seconds)
+    {
+        var tween = _Make(node, TweenProperty.Tint, seconds, Vector2.Zero());
+        tween.EndColor = color;
+        return tween;
+    }
+
+    /// Waits `seconds` and changes nothing: for its end action (`Tween.Wait(box, 3.0).ThenRemove()`) or the tweens that
+    /// follow it. It ends early when its node is removed; with no node (`new()`) it is a plain timer of the scene.
+    static Tween Wait(Handle<Node> node, double seconds)
+    {
+        return _Make(node, TweenProperty.None, seconds, Vector2.Zero());
+    }
+
+    // ---- how it plays ----
+
+    /// This tween, starting from `value` instead of the node's value: a position or a scale.
+    Tween From(Vector2 value)
+    {
+        var tween = this;
+        tween.StartValue = value;
+        tween.HasStart = true;
+        return tween;
+    }
+
+    /// This tween, starting from `value`: a rotation, an opacity or a scale in both directions.
+    Tween From(double value)
+    {
+        return From(Vector2.Create(value, value));
+    }
+
+    /// This tween, starting from the tint `color`.
+    Tween From(Color color)
+    {
+        var tween = this;
+        tween.StartColor = color;
+        tween.HasStart = true;
+        return tween;
+    }
+
+    /// This tween with the curve `ease`.
+    Tween Eased(Ease ease)
+    {
+        var tween = this;
+        tween.Ease = ease;
+        return tween;
+    }
+
+    /// This tween, waiting `seconds` before it starts.
+    Tween Delayed(double seconds)
+    {
+        var tween = this;
+        tween.Delay = seconds;
+        return tween;
+    }
+
+    /// This tween, played `times` times.
+    Tween Repeated(int times)
+    {
+        var tween = this;
+        tween.Plays = times;
+        return tween;
+    }
+
+    /// This tween, played until it is stopped.
+    Tween Forever()
+    {
+        var tween = this;
+        tween.Plays = -1;
+        return tween;
+    }
+
+    /// This tween, going back every second play (with [Tween.Repeated] or [Tween.Forever]; alone it plays there and
+    /// back once).
+    Tween Yoyo()
+    {
+        var tween = this;
+        tween.Back = true;
+        if (tween.Plays == 0 || tween.Plays == 1)
+            tween.Plays = 2;
+        return tween;
+    }
+
+    /// This tween, hiding its node at the end.
+    Tween ThenHide()
+    {
+        var tween = this;
+        tween.End = TweenEnd.Hide;
+        return tween;
+    }
+
+    /// This tween, removing its node (with its children) at the end.
+    Tween ThenRemove()
+    {
+        var tween = this;
+        tween.End = TweenEnd.Remove;
+        return tween;
+    }
+
+    /// This tween, followed by `next`: it starts when this one (and what already follows it) has ended. Chained
+    /// calls play one after another: `a.Then(b).Then(c)`.
+    Tween Then(Tween next)
+    {
+        var tween = this;
+        if (tween.Following.Length == 0)
+        {
+            tween.Following = [next];
+            return tween;
+        }
+        // after the end of the chain: the last tween that follows this one
+        var then = new Tween[tween.Following.Length];
+        for (var i = 0; i < then.Length; i += 1)
+            then[i] = tween.Following[i];
+        then[then.Length - 1] = then[then.Length - 1].Then(next);
+        tween.Following = then;
+        return tween;
+    }
+
+    /// Whether its play has run its full time: never for one that plays forever.
+    bool IsOver()
+    {
+        return Plays >= 0 && Time - Delay >= Duration * (double)PlayCount();
+    }
+
+    // ---- for the scene ----
+
+    /// @internal The number of plays (1 for one that plays forever).
+    int PlayCount()
+    {
+        return Plays <= 0 ? 1 : Plays;
+    }
+
+    /// @internal The progress along the way at the time `active` after the delay (0 start, 1 end), the curve applied.
+    double ProgressAt(double active)
+    {
+        if (Duration <= 0.0)
+            return _EndProgress();
+        if (IsOver())
+            return _EndProgress();
+        double play = Math.Floor(active / Duration);
+        double t = (active - play * Duration) / Duration;
+        // a play that goes back runs the curve backwards: the mirror of the way there
+        if (Back && ((int)play) % 2 == 1)
+            t = 1.0 - t;
+        return Easing.Apply(Ease, t);
+    }
+
+    // where the last play ends: back at the start after an even number of plays that go back and forth
+    double _EndProgress()
+    {
+        if (Back && PlayCount() % 2 == 0)
+            return 0.0;
+        return 1.0;
+    }
+
+    static Tween _Make(Handle<Node> node, TweenProperty property, double seconds, Vector2 to)
+    {
+        return Tween { Node = node, Property = property, Duration = seconds, EndValue = to, Following = new Tween[0] };
+    }
+}

@@ -1,8 +1,9 @@
-/// A box dropped with the mouse; it explodes after a few seconds.
+/// A box dropped with the mouse; it explodes when its fuse has burnt down.
 struct DroppedBox
 {
     Handle<Node> Node;
-    double Age;
+    Timer Fuse;
+    bool Warned;
 }
 
 /// The level: a small solar system and a ship that flies through it, seen by a camera that follows the ship.
@@ -12,6 +13,7 @@ struct LevelScreen : IScreen<Screen>
     const double Thrust = 160.0;      // pixels a second squared
     const double Drag = 0.6;          // the part of the speed lost each second
     const double BoxLife = 5.0;       // seconds
+    const double BoxWarning = 1.2;    // seconds before the end it starts to flash
 
     Art Art;
     Scene Scene;
@@ -23,7 +25,6 @@ struct LevelScreen : IScreen<Screen>
     Handle<Node> Flame;
     Vector2 Velocity;
     List<DroppedBox> Boxes;
-    List<Handle<Node>> Explosions;
     SpriteSheet ExplosionSheet;
     bool CameraTurns;
     double DeltaTime;
@@ -79,7 +80,6 @@ struct LevelScreen : IScreen<Screen>
             Turret = turret,
             Flame = flame,
             Boxes = List<DroppedBox>.Create(),
-            Explosions = List<Handle<Node>>.Create(),
             ExplosionSheet = Art.Explosion(),
             Random = random,
         };
@@ -118,8 +118,7 @@ struct LevelScreen : IScreen<Screen>
             _DropBox(Scene.Camera.ScreenToWorld(mouse, frame.Width, frame.Height));
         }
         _AgeBoxes(dt);
-        _EndExplosions();
-        Scene.Update(dt);   // the animations: the flame and the explosions
+        Scene.Update(dt);   // the tweens, and the animations: the flame and the explosions
     }
 
     void Draw(ref Renderer2D renderer)
@@ -165,7 +164,9 @@ struct LevelScreen : IScreen<Screen>
     {
         var color = Color.FromHsv(Random.NextDouble() * 360.0, 0.7, 1.0);
         var node = Scene.Add(Node.Rectangle("box", 8.0, 8.0, color).At(world.X, world.Y).Rotated(Random.NextDouble() * Math.PI));
-        Boxes.Add(DroppedBox { Node = node });
+        // it pops up: from nothing to a little more than its size, and back
+        Scene.Start(Tween.ScaleTo(node, 1.0, 0.35).From(0.0).Eased(Ease.OutBack));
+        Boxes.Add(DroppedBox { Node = node, Fuse = Timer.After(BoxLife) });
     }
 
     void _AgeBoxes(double dt)
@@ -173,32 +174,25 @@ struct LevelScreen : IScreen<Screen>
         for (var i = Boxes.Count() - 1; i >= 0; i -= 1)
         {
             var box = Boxes[i];
-            box.Age += dt;
-            if (box.Age >= BoxLife)
+            if (box.Fuse.Update(dt))
             {
-                // the box goes up in an explosion that plays once (_EndExplosions removes it afterwards)
+                // the box goes up in an explosion that plays once; a tween removes it when it is over
                 var at = Scene.WorldPosition(box.Node);
-                Explosions.Add(Scene.Add(Node.Animated("explosion", ExplosionSheet, SpriteAnimation.Once("boom", SpriteAnimation.Range(0, 8), 14.0))
-                    .At(at.X, at.Y)
-                    .OnLayer(2)));
+                var boom = SpriteAnimation.Once("boom", SpriteAnimation.Range(0, 8), 14.0);
+                var explosion = Scene.Add(Node.Animated("explosion", ExplosionSheet, boom).At(at.X, at.Y).OnLayer(2));
+                Scene.Start(Tween.Wait(explosion, boom.Duration()).ThenRemove());
                 Scene.Remove(box.Node);
                 Boxes.RemoveAt(i);
                 continue;
             }
+            if (!box.Warned && box.Fuse.Remaining() <= BoxWarning)
+            {
+                // the last moments: it flashes red
+                Scene.Start(Tween.TintTo(box.Node, Color.FromRgb(0xFF2020u), 0.15).Yoyo().Forever());
+                box.Warned = true;
+            }
             Scene.Rotate(box.Node, 2.0 * dt);
             Boxes[i] = box;
-        }
-    }
-
-    void _EndExplosions()
-    {
-        for (var i = Explosions.Count() - 1; i >= 0; i -= 1)
-        {
-            if (Scene.IsAnimationFinished(Explosions[i]))
-            {
-                Scene.Remove(Explosions[i]);
-                Explosions.RemoveAt(i);
-            }
         }
     }
 }

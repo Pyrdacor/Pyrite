@@ -24,13 +24,14 @@ struct Scene
 
     SlotMap<Node> _nodes;
     Handle<Node> _root;
+    SlotMap<Tween> _tweens;
 
     /// An empty scene: only the root, a camera at the origin, a black background.
     static Scene Create()
     {
         var nodes = SlotMap<Node>.Create();
         var root = nodes.Add(Node.Group("root"));
-        return Scene { Camera = Camera2D.Create(), Background = Color.Black(), _nodes = nodes, _root = root };
+        return Scene { Camera = Camera2D.Create(), Background = Color.Black(), _nodes = nodes, _root = root, _tweens = SlotMap<Tween>.Create() };
     }
 
     /// The root: the node that all others hang from. It cannot be removed.
@@ -388,6 +389,34 @@ struct Scene
         _nodes[node] = n;
     }
 
+    /// The tint of `node`: the color that multiplies its colors and its children's (white: none).
+    Color Tint(Handle<Node> node)
+    {
+        return _nodes[node].Tint;
+    }
+
+    /// Sets the tint of `node`: the color that multiplies its colors and its children's (white: none).
+    void SetTint(Handle<Node> node, Color tint)
+    {
+        var n = _nodes[node];
+        n.Tint = tint;
+        _nodes[node] = n;
+    }
+
+    /// The opacity of `node`: the alpha of its tint, from 0 (invisible) to 1 (opaque).
+    double Opacity(Handle<Node> node)
+    {
+        return (double)_nodes[node].Tint.A / 255.0;
+    }
+
+    /// Fades `node` with its children: `opacity` 1 is opaque, 0 invisible (the alpha of its tint).
+    void SetOpacity(Handle<Node> node, double opacity)
+    {
+        var n = _nodes[node];
+        n.Tint = n.Tint.WithAlpha(_Byte(opacity));
+        _nodes[node] = n;
+    }
+
     /// Mirrors what `node` shows (a sprite or an animated sprite; other visuals stay as they are).
     void SetFlip(Handle<Node> node, Flip flip)
     {
@@ -410,9 +439,11 @@ struct Scene
 
     // ---- animations ----
 
-    /// Lets `seconds` pass for every animated sprite of the scene (call it once a frame with `frame.DeltaTime`).
+    /// Lets `seconds` pass for the tweens and for every animated sprite of the scene (call it once a frame with
+    /// `frame.DeltaTime`).
     void Update(double seconds)
     {
+        _UpdateTweens(seconds);
         foreach (var (handle, node) in _nodes)
         {
             if (node.Visual is AnimatedSpriteVisual animated)
@@ -475,7 +506,192 @@ struct Scene
         return false;
     }
 
+    // ---- tweens ----
+
+    /// Starts `tween` ([Tween]); it plays in [Scene.Update]. Returns its handle, to stop it or to ask whether it runs.
+    Handle<Tween> Start(Tween tween)
+    {
+        tween.Time = 0.0;
+        tween.Begun = false;
+        return _tweens.Add(tween);
+    }
+
+    /// Whether `tween` is still playing (false once it ended or was stopped, or its node was removed).
+    bool IsRunning(Handle<Tween> tween)
+    {
+        if (!_tweens.Contains(tween))
+            return false;
+        var node = _tweens[tween].Node;
+        return node.IsNone() || _nodes.Contains(node);
+    }
+
+    /// Whether a tween is playing on `node`.
+    bool IsTweening(Handle<Node> node)
+    {
+        foreach (var (handle, tween) in _tweens)
+        {
+            if (tween.Node.Equals(node))
+                return true;
+        }
+        return false;
+    }
+
+    /// The number of tweens that are playing.
+    int TweenCount()
+    {
+        return _tweens.Count();
+    }
+
+    /// Stops `tween` where it is: no end action, and the tweens that would follow it do not start.
+    void Stop(Handle<Tween> tween)
+    {
+        _tweens.Remove(tween);
+    }
+
+    /// Stops every tween that plays on `node` (before new ones take over).
+    void StopTweens(Handle<Node> node)
+    {
+        foreach (var handle in _tweens.Handles())
+        {
+            if (_tweens[handle].Node.Equals(node))
+                _tweens.Remove(handle);
+        }
+    }
+
+    /// Ends `tween` at once: its node gets the value of the end, the end action happens and the tweens that follow it
+    /// start. A tween that plays forever ends at the end of its current play.
+    void Finish(Handle<Tween> tween)
+    {
+        if (!_tweens.Contains(tween))
+            return;
+        var t = _tweens[tween];
+        if (t.Plays < 0)
+        {
+            t.Plays = t.Duration > 0.0 ? (int)Math.Floor(Math.Max(t.Time - t.Delay, 0.0) / t.Duration) + 1 : 1;
+            _tweens[tween] = t;
+        }
+        double left = t.Delay + t.Duration * (double)t.PlayCount() - t.Time;
+        _AdvanceTween(tween, Math.Max(left, 0.0));
+    }
+
+    /// Stops or continues `tween`.
+    void SetPaused(Handle<Tween> tween, bool paused)
+    {
+        if (!_tweens.Contains(tween))
+            return;
+        var t = _tweens[tween];
+        t.Paused = paused;
+        _tweens[tween] = t;
+    }
+
     // ---- internals ----
+
+    void _UpdateTweens(double seconds)
+    {
+        // a list first: tweens that end start others, which the slot map must not get while it is walked
+        foreach (var handle in _tweens.Handles())
+            _AdvanceTween(handle, seconds);
+    }
+
+    void _AdvanceTween(Handle<Tween> handle, double seconds)
+    {
+        if (!_tweens.Contains(handle))
+            return;
+        var t = _tweens[handle];
+        bool hasNode = !t.Node.IsNone();
+        if (hasNode && !_nodes.Contains(t.Node))
+        {
+            _tweens.Remove(handle); // its node is gone, and so is what would follow
+            return;
+        }
+        if (t.Paused)
+            return;
+        t.Time += seconds;
+        double active = t.Time - t.Delay;
+        if (active < 0.0)
+        {
+            _tweens[handle] = t;
+            return;
+        }
+        if (!t.Begun)
+        {
+            t = _BeginTween(t);
+            t.Begun = true;
+        }
+        if (hasNode)
+            _ApplyTween(t, t.ProgressAt(active));
+        if (!t.IsOver())
+        {
+            _tweens[handle] = t;
+            return;
+        }
+        // the end: the end action, then what follows gets the time that is left of this frame
+        _tweens.Remove(handle);
+        double left = active - t.Duration * (double)t.PlayCount();
+        if (hasNode && t.End == TweenEnd.Hide)
+            SetVisible(t.Node, false);
+        else if (hasNode && t.End == TweenEnd.Remove)
+            Remove(t.Node);
+        foreach (var next in t.Following)
+            _AdvanceTween(Start(next), Math.Max(left, 0.0));
+    }
+
+    // the values at the start: the node's own, unless the tween gave one
+    Tween _BeginTween(Tween t)
+    {
+        if (t.Node.IsNone())
+            return t;
+        var n = _nodes[t.Node];
+        if (!t.HasStart)
+        {
+            if (t.Property == TweenProperty.Position)
+                t.StartValue = n.Local.Position;
+            else if (t.Property == TweenProperty.Rotation)
+                t.StartValue = Vector2.Create(n.Local.Rotation, n.Local.Rotation);
+            else if (t.Property == TweenProperty.Scale)
+                t.StartValue = n.Local.Scale;
+            else if (t.Property == TweenProperty.Opacity)
+                t.StartValue = Vector2.Create((double)n.Tint.A / 255.0, 0.0);
+            else if (t.Property == TweenProperty.Tint)
+                t.StartColor = n.Tint;
+        }
+        if (t.Relative)
+            t.EndValue = t.StartValue.Add(t.EndValue);
+        return t;
+    }
+
+    void _ApplyTween(const ref Tween t, double p)
+    {
+        var value = t.StartValue.Add(t.EndValue.Subtract(t.StartValue).Scale(p));
+        if (t.Property == TweenProperty.Position)
+            SetPosition(t.Node, value);
+        else if (t.Property == TweenProperty.Rotation)
+            SetRotation(t.Node, value.X);
+        else if (t.Property == TweenProperty.Scale)
+            SetScale(t.Node, value.X, value.Y);
+        else if (t.Property == TweenProperty.Opacity)
+            SetOpacity(t.Node, value.X);
+        else if (t.Property == TweenProperty.Tint)
+            SetTint(t.Node, _LerpColor(t.StartColor, t.EndColor, p));
+    }
+
+    // a color channel from 0 to 1 as a byte
+    static int _Byte(double value)
+    {
+        return (int)Math.Round(Math.Clamp(value, 0.0, 1.0) * 255.0);
+    }
+
+    // between two colors, channel by channel; 'p' may leave 0 to 1 (Back, Elastic): the channels stay within 0 to 255
+    static Color _LerpColor(Color a, Color b, double p)
+    {
+        return Color.FromArgb(_Mix(a.A, b.A, p), _Mix(a.R, b.R, p), _Mix(a.G, b.G, p), _Mix(a.B, b.B, p));
+    }
+
+    static int _Mix(uint8 a, uint8 b, double p)
+    {
+        double v = (double)a + ((double)b - (double)a) * p;
+        return (int)Math.Round(Math.Clamp(v, 0.0, 255.0));
+    }
 
     // appends 'node' (whose links are cleared) to the children of 'parent'
     void _Attach(Handle<Node> node, Handle<Node> parent)

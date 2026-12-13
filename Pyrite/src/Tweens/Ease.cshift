@@ -1,0 +1,152 @@
+namespace Pyrite;
+
+/// The shape of a [Tween]'s way from its start to its end: how fast it goes at which point.
+///
+/// `In` starts slowly and speeds up, `Out` starts fast and slows down to the end (most things that arrive somewhere),
+/// `InOut` does both (a camera that pans). `Back` overshoots a little and comes back, `Elastic` swings like a spring,
+/// `Bounce` bounces at the end like a ball.
+enum Ease : int32
+{
+    /// The same speed all the way.
+    Linear,
+    /// Speeds up (squared).
+    InQuad,
+    /// Slows down (squared).
+    OutQuad,
+    /// Speeds up, then slows down (squared).
+    InOutQuad,
+    /// Speeds up (cubed): stronger than `InQuad`.
+    InCubic,
+    /// Slows down (cubed).
+    OutCubic,
+    /// Speeds up, then slows down (cubed).
+    InOutCubic,
+    /// Speeds up gently (a quarter of a sine wave).
+    InSine,
+    /// Slows down gently.
+    OutSine,
+    /// Speeds up and slows down gently.
+    InOutSine,
+    /// Starts very slowly, then shoots off.
+    InExpo,
+    /// Shoots off, then creeps to the end.
+    OutExpo,
+    /// Creeps, shoots, creeps.
+    InOutExpo,
+    /// Pulls back a little before it starts.
+    InBack,
+    /// Overshoots the end a little and comes back: something that pops up.
+    OutBack,
+    /// Pulls back at the start and overshoots at the end.
+    InOutBack,
+    /// Swings with growing strength before it starts.
+    InElastic,
+    /// Swings around the end like a spring.
+    OutElastic,
+    /// Swings at both ends.
+    InOutElastic,
+    /// Bounces before it starts.
+    InBounce,
+    /// Bounces at the end like a ball that falls.
+    OutBounce,
+    /// Bounces at both ends.
+    InOutBounce
+}
+
+/// The curves of the [Ease] values.
+struct Easing
+{
+    /// The progress of `ease` after the part `t` of the time (0 to 1; it is clamped): 0 at the start, 1 at the end, and
+    /// for `Back` and `Elastic` a little beyond in between.
+    static double Apply(Ease ease, double t)
+    {
+        t = Math.Clamp(t, 0.0, 1.0);
+        if (ease == Ease.Linear)
+            return t;
+        if (ease == Ease.InQuad)
+            return t * t;
+        if (ease == Ease.OutQuad)
+            return 1.0 - (1.0 - t) * (1.0 - t);
+        if (ease == Ease.InOutQuad)
+            return t < 0.5 ? 2.0 * t * t : 1.0 - Math.Pow(-2.0 * t + 2.0, 2.0) / 2.0;
+        if (ease == Ease.InCubic)
+            return t * t * t;
+        if (ease == Ease.OutCubic)
+            return 1.0 - Math.Pow(1.0 - t, 3.0);
+        if (ease == Ease.InOutCubic)
+            return t < 0.5 ? 4.0 * t * t * t : 1.0 - Math.Pow(-2.0 * t + 2.0, 3.0) / 2.0;
+        if (ease == Ease.InSine)
+            return 1.0 - Math.Cos(t * Math.PI / 2.0);
+        if (ease == Ease.OutSine)
+            return Math.Sin(t * Math.PI / 2.0);
+        if (ease == Ease.InOutSine)
+            return -(Math.Cos(Math.PI * t) - 1.0) / 2.0;
+        if (ease == Ease.InExpo)
+            return t == 0.0 ? 0.0 : Math.Pow(2.0, 10.0 * t - 10.0);
+        if (ease == Ease.OutExpo)
+            return t == 1.0 ? 1.0 : 1.0 - Math.Pow(2.0, -10.0 * t);
+        if (ease == Ease.InOutExpo)
+        {
+            if (t == 0.0 || t == 1.0)
+                return t;
+            return t < 0.5 ? Math.Pow(2.0, 20.0 * t - 10.0) / 2.0 : (2.0 - Math.Pow(2.0, -20.0 * t + 10.0)) / 2.0;
+        }
+        if (ease == Ease.InBack)
+            return _BackC3 * t * t * t - _BackC1 * t * t;
+        if (ease == Ease.OutBack)
+            return 1.0 + _BackC3 * Math.Pow(t - 1.0, 3.0) + _BackC1 * Math.Pow(t - 1.0, 2.0);
+        if (ease == Ease.InOutBack)
+        {
+            double c2 = _BackC1 * 1.525;
+            if (t < 0.5)
+                return Math.Pow(2.0 * t, 2.0) * ((c2 + 1.0) * 2.0 * t - c2) / 2.0;
+            return (Math.Pow(2.0 * t - 2.0, 2.0) * ((c2 + 1.0) * (t * 2.0 - 2.0) + c2) + 2.0) / 2.0;
+        }
+        if (ease == Ease.InElastic || ease == Ease.OutElastic || ease == Ease.InOutElastic)
+        {
+            if (t == 0.0 || t == 1.0)
+                return t;
+            double c4 = 2.0 * Math.PI / 3.0;
+            if (ease == Ease.InElastic)
+                return -Math.Pow(2.0, 10.0 * t - 10.0) * Math.Sin((t * 10.0 - 10.75) * c4);
+            if (ease == Ease.OutElastic)
+                return Math.Pow(2.0, -10.0 * t) * Math.Sin((t * 10.0 - 0.75) * c4) + 1.0;
+            double c5 = 2.0 * Math.PI / 4.5;
+            if (t < 0.5)
+                return -(Math.Pow(2.0, 20.0 * t - 10.0) * Math.Sin((20.0 * t - 11.125) * c5)) / 2.0;
+            return Math.Pow(2.0, -20.0 * t + 10.0) * Math.Sin((20.0 * t - 11.125) * c5) / 2.0 + 1.0;
+        }
+        if (ease == Ease.InBounce)
+            return 1.0 - _BounceOut(1.0 - t);
+        if (ease == Ease.OutBounce)
+            return _BounceOut(t);
+        if (ease == Ease.InOutBounce)
+            return t < 0.5 ? (1.0 - _BounceOut(1.0 - 2.0 * t)) / 2.0 : (1.0 + _BounceOut(2.0 * t - 1.0)) / 2.0;
+        return t;
+    }
+
+    // how far 'Back' pulls back and overshoots (about 10 %)
+    const double _BackC1 = 1.70158;
+    const double _BackC3 = 2.70158;
+
+    // four arcs of a falling ball, each lower than the one before
+    static double _BounceOut(double t)
+    {
+        double n1 = 7.5625;
+        double d1 = 2.75;
+        if (t < 1.0 / d1)
+            return n1 * t * t;
+        if (t < 2.0 / d1)
+        {
+            t -= 1.5 / d1;
+            return n1 * t * t + 0.75;
+        }
+        if (t < 2.5 / d1)
+        {
+            t -= 2.25 / d1;
+            return n1 * t * t + 0.9375;
+        }
+        t -= 2.625 / d1;
+        return n1 * t * t + 0.984375;
+    }
+}

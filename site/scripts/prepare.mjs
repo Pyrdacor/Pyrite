@@ -23,6 +23,7 @@ const stdlibSite = process.env.CSHIFT_SITE ?? "https://robert-schneckenhaus.gith
 const areas = [
     ["App", "Game loop"],
     ["Scene", "Scene graph"],
+    ["Tweens", "Tweens and timers"],
     ["Rendering", "Rendering"],
     ["Tiles", "Tile maps"],
     ["Input", "Input"],

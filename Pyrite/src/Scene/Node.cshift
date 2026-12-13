@@ -18,6 +18,9 @@ struct Node
     int Layer;
     /// Hides the node and all of its children.
     bool Hidden;
+    /// The color that multiplies the colors of the node and of all its children: white (what the factories set) keeps
+    /// them, a lower alpha fades them ([Scene.SetOpacity]), another color tints them.
+    Color Tint;
 
     /// The parent (none for the root). Set by the scene.
     Handle<Node> Parent;
@@ -33,61 +36,61 @@ struct Node
     /// A node that shows nothing: a group that moves its children together.
     static Node Group(string name)
     {
-        return Node { Name = name, Local = Transform2D.Identity() };
+        return Node { Name = name, Local = Transform2D.Identity(), Tint = Color.White() };
     }
 
     /// A node that shows a whole image, centered on its position.
     static Node Sprite(string name, Image image)
     {
-        return Node { Name = name, Local = Transform2D.Identity(), Visual = SpriteVisual.Create(image) };
+        return Node { Name = name, Local = Transform2D.Identity(), Tint = Color.White(), Visual = SpriteVisual.Create(image) };
     }
 
     /// A node that shows the part `source` of an image (a frame of a sprite sheet), centered on its position.
     static Node Sprite(string name, Image image, Rect source)
     {
-        return Node { Name = name, Local = Transform2D.Identity(), Visual = SpriteVisual.Create(image, source) };
+        return Node { Name = name, Local = Transform2D.Identity(), Tint = Color.White(), Visual = SpriteVisual.Create(image, source) };
     }
 
     /// A node that plays `animation` with the frames of `sheet`, centered on its position.
     static Node Animated(string name, SpriteSheet sheet, SpriteAnimation animation)
     {
-        return Node { Name = name, Local = Transform2D.Identity(), Visual = AnimatedSpriteVisual.Create(sheet, animation) };
+        return Node { Name = name, Local = Transform2D.Identity(), Tint = Color.White(), Visual = AnimatedSpriteVisual.Create(sheet, animation) };
     }
 
     /// A node that shows a filled rectangle, centered on its position.
     static Node Rectangle(string name, double width, double height, Color color)
     {
-        return Node { Name = name, Local = Transform2D.Identity(), Visual = RectVisual.Create(width, height, color) };
+        return Node { Name = name, Local = Transform2D.Identity(), Tint = Color.White(), Visual = RectVisual.Create(width, height, color) };
     }
 
     /// A node that shows a filled circle around its position.
     static Node Circle(string name, double radius, Color color)
     {
-        return Node { Name = name, Local = Transform2D.Identity(), Visual = CircleVisual { Radius = radius, Color = color } };
+        return Node { Name = name, Local = Transform2D.Identity(), Tint = Color.White(), Visual = CircleVisual { Radius = radius, Color = color } };
     }
 
     /// A node that shows a line of text, its top left corner at its position.
     static Node Label(string name, string text, Font font, Color color)
     {
-        return Node { Name = name, Local = Transform2D.Identity(), Visual = TextVisual { Text = text, Font = font, Color = color } };
+        return Node { Name = name, Local = Transform2D.Identity(), Tint = Color.White(), Visual = TextVisual { Text = text, Font = font, Color = color } };
     }
 
     /// A node that shows a line of text in an image font, its top left corner at its position; it turns and scales.
     static Node Label(string name, string text, ImageFont font, Color color)
     {
-        return Node { Name = name, Local = Transform2D.Identity(), Visual = ImageTextVisual.Create(text, font, color) };
+        return Node { Name = name, Local = Transform2D.Identity(), Tint = Color.White(), Visual = ImageTextVisual.Create(text, font, color) };
     }
 
     /// A node that shows a line of text in an image font, centered on its position (it turns around its middle).
     static Node CenteredLabel(string name, string text, ImageFont font, Color color)
     {
-        return Node { Name = name, Local = Transform2D.Identity(), Visual = ImageTextVisual.Centered(text, font, color) };
+        return Node { Name = name, Local = Transform2D.Identity(), Tint = Color.White(), Visual = ImageTextVisual.Centered(text, font, color) };
     }
 
     /// A node that shows the tile map `map`, its top left corner at its position.
     static Node Tiles(string name, TileMap map)
     {
-        return Node { Name = name, Local = Transform2D.Identity(), Visual = TileMapVisual { Map = map } };
+        return Node { Name = name, Local = Transform2D.Identity(), Tint = Color.White(), Visual = TileMapVisual { Map = map } };
     }
 
     /// This node, placed at `x`, `y` relative to its parent.
