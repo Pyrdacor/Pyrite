@@ -1,0 +1,74 @@
+/// Pictures made in code, so that the Sandbox needs no files.
+struct Art
+{
+    /// The ship, pointing up: `#` hull, `+` windows.
+    static Image Ship()
+    {
+        string[] rows =
+        [
+            ".....#.....",
+            "....###....",
+            "....#+#....",
+            "...##+##...",
+            "...#####...",
+            "..#######..",
+            "..##+#+##..",
+            ".#########.",
+            "###.###.###",
+            "##...#...##",
+            "#.........#",
+        ];
+        return FromRows(rows, Color.FromRgb(0xC8D3E0u), Color.FromRgb(0x3FA7F5u));
+    }
+
+    /// The flame of the ship: 3 frames of 3 x 5 pixels that flicker; the top row touches the ship.
+    static SpriteSheet Flame()
+    {
+        string[] rows =
+        [
+            "+#+" + "+++" + "+#+",
+            "###" + "+#+" + "#+#",
+            ".#." + "###" + "###",
+            ".#." + ".#." + "#.#",
+            "..." + ".#." + ".#.",
+        ];
+        return SpriteSheet.Create(FromRows(rows, Color.FromRgb(0xFF6A00u), Color.FromRgb(0xFFE066u)), 3, 5);
+    }
+
+    /// An explosion: 8 frames of 16 x 16 pixels, a ball of fire that grows, darkens and fades.
+    static SpriteSheet Explosion()
+    {
+        int frames = 8;
+        var image = Image.Create(16 * frames, 16);
+        var canvas = Canvas.Create(image);
+        for (var i = 0; i < frames; i += 1)
+        {
+            double t = (double)i / (double)(frames - 1);
+            double cx = (double)(i * 16) + 8.0;
+            var fire = Color.FromRgb(0xFFE066u).Lerp(Color.FromRgb(0xC0281Eu), t);
+            var smoke = Color.FromRgb(0x3A3A3Au);
+            var outer = (t < 0.6 ? fire : fire.Lerp(smoke, (t - 0.6) / 0.4)).WithAlpha((int)(255.0 * (1.0 - 0.7 * t)));
+            canvas.FillCircle(cx, 8.0, 2.0 + 5.5 * Math.Sqrt(t), outer);
+            if (t < 0.5)
+                canvas.FillCircle(cx, 8.0, 2.5 * (1.0 - 2.0 * t) + 0.5, Color.White());
+        }
+        return SpriteSheet.Create(image, 16, 16);
+    }
+
+    /// An image from rows of text: `#` is `main`, `+` is `accent`, anything else stays transparent.
+    static Image FromRows(string[] rows, Color main, Color accent)
+    {
+        var image = Image.Create(rows[0].Length, rows.Length);
+        for (var y = 0; y < rows.Length; y += 1)
+        {
+            for (var x = 0; x < rows[y].Length; x += 1)
+            {
+                if (rows[y][x] == '#')
+                    image.SetPixel(x, y, main);
+                else if (rows[y][x] == '+')
+                    image.SetPixel(x, y, accent);
+            }
+        }
+        return image;
+    }
+}

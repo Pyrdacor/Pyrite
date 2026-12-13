@@ -1,0 +1,68 @@
+namespace Pyrite;
+
+const uint32 _Red = 0xFFFF0000u;
+const uint32 _Blue = 0xFF0000FFu;
+const uint32 _Black = 0xFF000000u;
+
+uint32 _At(const ref Renderer2D renderer, int x, int y)
+{
+    return renderer.Screen.Pixels[y * renderer.Screen.Width + x];
+}
+
+test "a moved sprite lands on its pixels"
+{
+    var renderer = Renderer2D.Create(16, 16);
+    var scene = Scene.Create();
+    var image = Image.Create(2, 2, Color.Red());
+    scene.Add(Node.Sprite("s", image).At(5.0, 5.0));   // centered: covers 4..5
+    renderer.Draw(scene);
+    Assert.Equal(_Red, _At(renderer, 4, 4));
+    Assert.Equal(_Red, _At(renderer, 5, 5));
+    Assert.Equal(_Black, _At(renderer, 3, 4));
+    Assert.Equal(_Black, _At(renderer, 6, 5));
+}
+
+test "a turned rectangle covers the turned area"
+{
+    var renderer = Renderer2D.Create(32, 32);
+    var scene = Scene.Create();
+    // 20 wide, 2 high, turned upright: covers x 15..16, y 6..25
+    scene.Add(Node.Rectangle("r", 20.0, 2.0, Color.Red()).At(16.0, 16.0).Rotated(Math.PI / 2.0));
+    renderer.Draw(scene);
+    Assert.Equal(_Red, _At(renderer, 15, 7));
+    Assert.Equal(_Red, _At(renderer, 16, 24));
+    Assert.Equal(_Black, _At(renderer, 6, 16));
+    Assert.Equal(_Black, _At(renderer, 25, 16));
+}
+
+test "higher layers are drawn on top"
+{
+    var renderer = Renderer2D.Create(8, 8);
+    var scene = Scene.Create();
+    scene.Add(Node.Rectangle("top", 8.0, 8.0, Color.Red()).At(4.0, 4.0).OnLayer(1));
+    scene.Add(Node.Rectangle("bottom", 8.0, 8.0, Color.Blue()).At(4.0, 4.0));
+    renderer.Draw(scene);
+    Assert.Equal(_Red, _At(renderer, 4, 4));
+}
+
+test "later siblings are drawn on top in the same layer"
+{
+    var renderer = Renderer2D.Create(8, 8);
+    var scene = Scene.Create();
+    var first = scene.Add(Node.Rectangle("first", 8.0, 8.0, Color.Red()).At(4.0, 4.0));
+    scene.Add(Node.Rectangle("second", 8.0, 8.0, Color.Blue()).At(4.0, 4.0));
+    renderer.Draw(scene);
+    Assert.Equal(_Blue, _At(renderer, 4, 4));
+    scene.BringToFront(first);
+    renderer.Draw(scene);
+    Assert.Equal(_Red, _At(renderer, 4, 4));
+}
+
+test "a turned sprite far outside the screen draws nothing"
+{
+    var renderer = Renderer2D.Create(8, 8);
+    var scene = Scene.Create();
+    scene.Add(Node.Sprite("s", Image.Create(4, 4, Color.Red())).At(1e12, -1e12).Rotated(0.5));
+    renderer.Draw(scene);
+    Assert.Equal(_Black, _At(renderer, 4, 4));
+}

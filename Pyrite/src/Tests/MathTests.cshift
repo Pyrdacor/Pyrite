@@ -1,0 +1,77 @@
+namespace Pyrite;
+
+test "a matrix and its inverse cancel out"
+{
+    var m = Matrix2D.Translation(10.0, -4.0).Multiply(Matrix2D.Rotation(0.7)).Multiply(Matrix2D.Scaling(2.0, 0.5));
+    if (m.Inverse() is not Matrix2D inverse)
+    {
+        Assert.Fail("the matrix has an inverse");
+        return;
+    }
+    var p = inverse.Transform(m.Transform(3.0, 5.0));
+    Assert.Near(3.0, p.X, 1e-9);
+    Assert.Near(5.0, p.Y, 1e-9);
+}
+
+test "multiply applies the right matrix first"
+{
+    // scale, then move: (1, 0) -> (2, 0) -> (12, 0)
+    var p = Matrix2D.Translation(10.0, 0.0).Multiply(Matrix2D.Scaling(2.0, 2.0)).Transform(1.0, 0.0);
+    Assert.Near(12.0, p.X, 1e-9);
+    Assert.Near(0.0, p.Y, 1e-9);
+}
+
+test "a positive rotation turns clockwise on the screen"
+{
+    // the x axis turns to the y axis, which points down
+    var p = Matrix2D.Rotation(Math.PI / 2.0).Transform(1.0, 0.0);
+    Assert.Near(0.0, p.X, 1e-9);
+    Assert.Near(1.0, p.Y, 1e-9);
+}
+
+test "a matrix with scale 0 has no inverse"
+{
+    Assert.True(Matrix2D.Scaling(0.0, 1.0).Inverse() == null);
+}
+
+test "a transform scales, turns and moves in that order"
+{
+    var t = Transform2D.At(100.0, 50.0);
+    t.Rotation = Math.PI / 2.0;
+    t.Scale = Vector2.Create(3.0, 1.0);
+    var p = t.ToMatrix().Transform(1.0, 0.0);   // (3, 0) -> (0, 3) -> (100, 53)
+    Assert.Near(100.0, p.X, 1e-9);
+    Assert.Near(53.0, p.Y, 1e-9);
+}
+
+test "the camera shows the world one to one at first"
+{
+    var camera = Camera2D.Create();
+    var p = camera.WorldToScreen(Vector2.Create(12.0, 34.0), 320, 180);
+    Assert.Near(12.0, p.X, 1e-9);
+    Assert.Near(34.0, p.Y, 1e-9);
+}
+
+test "the camera zooms around the middle of the screen"
+{
+    var camera = Camera2D.Create();
+    camera.Zoom = 2.0;
+    var middle = camera.WorldToScreen(Vector2.Create(160.0, 90.0), 320, 180);
+    Assert.Near(160.0, middle.X, 1e-9);
+    Assert.Near(90.0, middle.Y, 1e-9);
+    var p = camera.WorldToScreen(Vector2.Create(170.0, 90.0), 320, 180);
+    Assert.Near(180.0, p.X, 1e-9);
+    var back = camera.ScreenToWorld(p, 320, 180);
+    Assert.Near(170.0, back.X, 1e-9);
+}
+
+test "center on puts the target in the middle"
+{
+    var camera = Camera2D.Create();
+    camera.Rotation = 1.0;
+    camera.Zoom = 3.0;
+    camera.CenterOn(Vector2.Create(500.0, -20.0), 320, 180);
+    var p = camera.WorldToScreen(Vector2.Create(500.0, -20.0), 320, 180);
+    Assert.Near(160.0, p.X, 1e-9);
+    Assert.Near(90.0, p.Y, 1e-9);
+}

@@ -1,0 +1,7 @@
+{
+	"name": "Pyrite",
+	"version": "0.1.0",
+	"type": "library",
+	"sources": ["src"],
+	"usings": ["System", "System.Drawing", "System.Graphics", "System.Image"]
+}

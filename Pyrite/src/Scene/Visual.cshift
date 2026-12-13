@@ -1,0 +1,74 @@
+namespace Pyrite;
+
+/// What a node shows: one of the visuals below, or nothing (the zero value: a node that only groups its children).
+union Visual { SpriteVisual, AnimatedSpriteVisual, RectVisual, CircleVisual, TextVisual }
+
+/// A part of an image, turned, scaled and mirrored with its node.
+struct SpriteVisual
+{
+    /// The image with the pixels.
+    Image Image;
+    /// The part of the image that is shown.
+    Rect Source;
+    /// The point of the part, in its pixels, that lies at the node's position (and that it turns around).
+    Vector2 Origin;
+    /// Mirrors the part.
+    Flip Flip;
+
+    /// The whole image, centered on the node.
+    static SpriteVisual Create(Image image)
+    {
+        return Create(image, image.Bounds());
+    }
+
+    /// The part `source` of the image, centered on the node.
+    static SpriteVisual Create(Image image, Rect source)
+    {
+        return SpriteVisual
+        {
+            Image = image,
+            Source = source,
+            Origin = Vector2.Create((double)source.Width / 2.0, (double)source.Height / 2.0),
+        };
+    }
+}
+
+/// A filled rectangle that turns and scales with its node.
+struct RectVisual
+{
+    /// The width in the node's units.
+    double Width;
+    /// The height in the node's units.
+    double Height;
+    /// The fill (with alpha).
+    Color Color;
+    /// The point of the rectangle, from its top left corner, that lies at the node's position.
+    Vector2 Origin;
+
+    /// A rectangle of `width` x `height`, centered on the node.
+    static RectVisual Create(double width, double height, Color color)
+    {
+        return RectVisual { Width = width, Height = height, Color = color, Origin = Vector2.Create(width / 2.0, height / 2.0) };
+    }
+}
+
+/// A filled circle around the node's position; it scales with the node (by the mean of its scales).
+struct CircleVisual
+{
+    /// The radius in the node's units.
+    double Radius;
+    /// The fill (with alpha).
+    Color Color;
+}
+
+/// A line of text in a bitmap font, with its top left corner at the node's position. It moves with its node, but does
+/// not turn or scale (bitmap fonts stay sharp).
+struct TextVisual
+{
+    /// The text.
+    string Text;
+    /// The font.
+    Font Font;
+    /// The color of the letters.
+    Color Color;
+}

@@ -1,0 +1,10 @@
+{
+	"name": "Sandbox",
+	"version": "0.1.0",
+	"type": "executable",
+	"sources": ["src"],
+	"output": "bin/Sandbox",
+	"optimize": 2,
+	"dependencies": ["../Pyrite"],
+	"usings": ["System", "System.Drawing", "System.Graphics", "System.Image", "Pyrite"]
+}

@@ -1,0 +1,132 @@
+namespace Pyrite;
+
+string _Names(const ref Scene scene, Handle<Node>[] nodes)
+{
+    var text = "";
+    foreach (var node in nodes)
+    {
+        if (text.Length > 0)
+            text += ",";
+        text += scene.Get(node).Name;
+    }
+    return text;
+}
+
+test "children follow their parent"
+{
+    var scene = Scene.Create();
+    var ship = scene.Add(Node.Group("ship").At(100.0, 100.0));
+    var gun = scene.Add(ship, Node.Group("gun").At(10.0, 0.0));
+    scene.Rotate(ship, Math.PI / 2.0);
+    var p = scene.WorldPosition(gun);
+    Assert.Near(100.0, p.X, 1e-9);
+    Assert.Near(110.0, p.Y, 1e-9);
+    scene.SetScale(ship, 2.0);
+    p = scene.WorldPosition(gun);
+    Assert.Near(120.0, p.Y, 1e-9);
+}
+
+test "children keep their order"
+{
+    var scene = Scene.Create();
+    var a = scene.Add(Node.Group("a"));
+    var b = scene.Add(Node.Group("b"));
+    var c = scene.Add(Node.Group("c"));
+    Assert.Equal("a,b,c", _Names(scene, scene.Children(scene.Root())));
+    scene.BringToFront(a);
+    Assert.Equal("b,c,a", _Names(scene, scene.Children(scene.Root())));
+    scene.BringToFront(c);
+    Assert.Equal("b,a,c", _Names(scene, scene.Children(scene.Root())));
+    Assert.True(scene.Parent(b).Equals(scene.Root()));
+}
+
+test "remove takes the children along"
+{
+    var scene = Scene.Create();
+    var a = scene.Add(Node.Group("a"));
+    var b = scene.Add(a, Node.Group("b"));
+    var c = scene.Add(b, Node.Group("c"));
+    var d = scene.Add(Node.Group("d"));
+    Assert.Equal(5, scene.Count());
+    Assert.True(scene.Remove(a));
+    Assert.False(scene.Contains(a));
+    Assert.False(scene.Contains(b));
+    Assert.False(scene.Contains(c));
+    Assert.True(scene.Contains(d));
+    Assert.Equal(2, scene.Count());
+    Assert.Equal("d", _Names(scene, scene.Children(scene.Root())));
+    Assert.False(scene.Remove(scene.Root()));
+    Assert.False(scene.Remove(a));
+}
+
+test "a handle of a removed node stays stale when its place is reused"
+{
+    var scene = Scene.Create();
+    var a = scene.Add(Node.Group("a"));
+    scene.Remove(a);
+    var b = scene.Add(Node.Group("b"));
+    Assert.False(scene.Contains(a));
+    Assert.True(scene.Contains(b));
+}
+
+test "set parent moves a subtree and refuses cycles"
+{
+    var scene = Scene.Create();
+    var a = scene.Add(Node.Group("a"));
+    var b = scene.Add(a, Node.Group("b"));
+    var c = scene.Add(Node.Group("c"));
+    Assert.False(scene.SetParent(a, b));          // b lies below a
+    Assert.False(scene.SetParent(a, a));
+    Assert.True(scene.SetParent(b, c));
+    Assert.Equal("", _Names(scene, scene.Children(a)));
+    Assert.Equal("b", _Names(scene, scene.Children(c)));
+    Assert.Equal("a,c", _Names(scene, scene.Children(scene.Root())));
+}
+
+test "set parent keep world leaves the node in place"
+{
+    var scene = Scene.Create();
+    var a = scene.Add(Node.Group("a").At(50.0, 20.0).Rotated(0.3));
+    var b = scene.Add(Node.Group("b").At(5.0, 7.0).Scaled(2.0));
+    var before = scene.WorldMatrix(b);
+    Assert.True(scene.SetParentKeepWorld(b, a));
+    var after = scene.WorldMatrix(b);
+    Assert.Near(before.A, after.A, 1e-9);
+    Assert.Near(before.B, after.B, 1e-9);
+    Assert.Near(before.Tx, after.Tx, 1e-9);
+    Assert.Near(before.Ty, after.Ty, 1e-9);
+}
+
+test "set keeps the links of the graph"
+{
+    var scene = Scene.Create();
+    var a = scene.Add(Node.Group("a"));
+    var b = scene.Add(a, Node.Group("b"));
+    scene.Set(a, Node.Group("renamed"));
+    Assert.Equal("renamed", scene.Get(a).Name);
+    Assert.Equal("b", _Names(scene, scene.Children(a)));
+}
+
+test "find searches depth first"
+{
+    var scene = Scene.Create();
+    var a = scene.Add(Node.Group("a"));
+    var b = scene.Add(a, Node.Group("target"));
+    scene.Add(Node.Group("target"));
+    if (scene.Find("target") is Handle<Node> found)
+        Assert.True(found.Equals(b));
+    else
+        Assert.Fail("target was not found");
+    Assert.True(scene.Find("nothing") == null);
+}
+
+test "a hidden parent hides its children"
+{
+    var scene = Scene.Create();
+    var a = scene.Add(Node.Group("a"));
+    var b = scene.Add(a, Node.Group("b"));
+    scene.SetVisible(a, false);
+    Assert.False(scene.IsVisible(b));
+    scene.SetVisible(a, true);
+    Assert.True(scene.IsVisible(b));
+}

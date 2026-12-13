@@ -1,0 +1,69 @@
+// Sandbox: a playground for Pyrite. A title screen and a level with a small solar system, a ship with a turret
+// and a camera that follows it; it shows the scene graph, transformations of nodes and their children, and how a game
+// switches between its screens.
+//
+//   title:  Enter     start
+//           Esc       quit
+//   level:  arrows / WASD   fly (left and right turn)
+//           Q / E           turn the turret
+//           + / - / wheel   zoom
+//           R               turn the camera with the ship (on / off)
+//           mouse click     drop a box where the mouse points (it explodes after a few seconds)
+//           Esc             back to the title
+
+const int Width = 320;
+const int Height = 180;
+
+/// Where a screen wants to go next.
+enum ScreenChange : int
+{
+    None = 0,
+    Title = 1,
+    Level = 2,
+    Quit = 3,
+}
+
+/// The screens of the game; the current one gets the frames.
+union Screen : IGame { TitleScreen, LevelScreen }
+
+/// The game: passes the frames to the current screen and switches screens when one asks for it.
+struct Sandbox : IGame
+{
+    Screen Current;
+
+    void Update(ref Frame frame)
+    {
+        Current.Update(ref frame);
+        var change = Current switch
+        {
+            TitleScreen title => title.Change,
+            LevelScreen level => level.Change,
+        };
+        switch (change)
+        {
+            case ScreenChange.None:
+                break;
+            case ScreenChange.Title:
+                Current = TitleScreen.Create();
+                break;
+            case ScreenChange.Level:
+                Current = LevelScreen.Create();
+                break;
+            case ScreenChange.Quit:
+                frame.Quit();
+                break;
+        }
+    }
+
+    void Draw(ref Renderer2D renderer)
+    {
+        Current.Draw(ref renderer);
+    }
+}
+
+Error<int> Main()
+{
+    var game = Sandbox { Current = TitleScreen.Create() };
+    try App.Run(AppSettings.Create("Pyrite Sandbox", Width, Height), ref game);
+    return 0;
+}

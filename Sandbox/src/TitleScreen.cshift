@@ -1,0 +1,56 @@
+/// The title: the name of the game over a ring of turning squares.
+struct TitleScreen : IGame
+{
+    Scene Scene;
+    Handle<Node> Ring;
+    ScreenChange Change;
+
+    static TitleScreen Create()
+    {
+        var scene = Scene.Create();
+        scene.Background = Color.FromRgb(0x1A1423u);
+
+        // the ring: a group in the middle; its squares turn with it, and each turns on its own as well
+        var ring = scene.Add(Node.Group("ring").At((double)Width / 2.0, (double)Height / 2.0));
+        int count = 12;
+        for (var i = 0; i < count; i += 1)
+        {
+            double angle = 2.0 * Math.PI * (double)i / (double)count;
+            var color = Color.FromHsv(360.0 * (double)i / (double)count, 0.6, 0.9);
+            scene.Add(ring, Node.Rectangle("square", 10.0, 10.0, color)
+                .At(Math.Cos(angle) * 60.0, Math.Sin(angle) * 60.0)
+                .Rotated(angle));
+        }
+
+        var font = Font.Tiny5x7();
+        var title = font.Zoomed(3);
+        string name = "PYRITE";
+        scene.Add(Node.Label("title", name, title, Color.FromRgb(0xF2B233u))
+            .At((double)(Width - title.Measure(name)) / 2.0, 70.0)
+            .OnLayer(1));
+        string hint = "ENTER: START   ESC: QUIT";
+        scene.Add(Node.Label("hint", hint, font, Color.White())
+            .At((double)(Width - font.Measure(hint)) / 2.0, 160.0)
+            .OnLayer(1));
+
+        return TitleScreen { Scene = scene, Ring = ring };
+    }
+
+    void Update(ref Frame frame)
+    {
+        if (frame.Input.JustPressed(Key.Enter))
+            Change = ScreenChange.Level;
+        if (frame.Input.JustPressed(Key.Escape))
+            Change = ScreenChange.Quit;
+
+        Scene.Rotate(Ring, 0.4 * frame.DeltaTime);
+        foreach (var square in Scene.Children(Ring))
+            Scene.Rotate(square, -2.0 * frame.DeltaTime);
+        Scene.SetScale(Ring, 1.0 + 0.1 * Math.Sin(frame.Time * 2.0));
+    }
+
+    void Draw(ref Renderer2D renderer)
+    {
+        renderer.Draw(Scene);
+    }
+}

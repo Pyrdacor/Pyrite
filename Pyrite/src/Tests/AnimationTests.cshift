@@ -1,0 +1,106 @@
+namespace Pyrite;
+
+// a sheet of 4 frames of 2 x 2 pixels in a row: red, green, blue, white
+SpriteSheet _ColorSheet()
+{
+    var image = Image.Create(8, 2);
+    var canvas = Canvas.Create(image);
+    canvas.FillRect(Rect.Create(0, 0, 2, 2), Color.Red());
+    canvas.FillRect(Rect.Create(2, 0, 2, 2), Color.FromRgb(0, 255, 0));
+    canvas.FillRect(Rect.Create(4, 0, 2, 2), Color.Blue());
+    canvas.FillRect(Rect.Create(6, 0, 2, 2), Color.White());
+    return SpriteSheet.Create(image, 2, 2);
+}
+
+int _FrameAfter(SpriteAnimation animation, double seconds)
+{
+    var visual = AnimatedSpriteVisual.Create(_ColorSheet(), animation);
+    visual.Advance(seconds);
+    return visual.Frame();
+}
+
+test "a looping animation starts again"
+{
+    var walk = SpriteAnimation.Looping("walk", [1, 2, 3], 10.0);
+    Assert.Equal(1, _FrameAfter(walk, 0.0));
+    Assert.Equal(2, _FrameAfter(walk, 0.15));
+    Assert.Equal(3, _FrameAfter(walk, 0.25));
+    Assert.Equal(1, _FrameAfter(walk, 0.31));
+    Assert.Equal(2, _FrameAfter(walk, 3.15));   // ten rounds of 0.3 s, then 0.15 s
+}
+
+test "an animation played once stays on its last frame"
+{
+    var boom = SpriteAnimation.Once("boom", SpriteAnimation.Range(0, 4), 10.0);
+    Assert.Equal(3, _FrameAfter(boom, 0.35));
+    Assert.Equal(3, _FrameAfter(boom, 5.0));
+    var visual = AnimatedSpriteVisual.Create(_ColorSheet(), boom);
+    visual.Advance(0.39);
+    Assert.False(visual.IsFinished());
+    visual.Advance(0.02);
+    Assert.True(visual.IsFinished());
+}
+
+test "a paused animation keeps its frame"
+{
+    var visual = AnimatedSpriteVisual.Create(_ColorSheet(), SpriteAnimation.Looping("a", [0, 1], 10.0));
+    visual.Paused = true;
+    visual.Advance(0.15);
+    Assert.Equal(0, visual.Frame());
+}
+
+test "the scene advances its animations"
+{
+    var scene = Scene.Create();
+    var node = scene.Add(Node.Animated("a", _ColorSheet(), SpriteAnimation.Looping("a", [0, 1, 2, 3], 10.0)));
+    scene.Update(0.25);
+    if (scene.Get(node).Visual is AnimatedSpriteVisual visual)
+        Assert.Equal(2, visual.Frame());
+    else
+        Assert.Fail("the node is no animated sprite");
+}
+
+test "play keeps an animation of the same name going and restarts another"
+{
+    var scene = Scene.Create();
+    var idle = SpriteAnimation.Looping("idle", [0, 1], 10.0);
+    var run = SpriteAnimation.Looping("run", [2, 3], 10.0);
+    var node = scene.Add(Node.Animated("a", _ColorSheet(), idle));
+    scene.Update(0.15);
+    Assert.True(scene.Play(node, idle));
+    if (scene.Get(node).Visual is AnimatedSpriteVisual same)
+        Assert.Equal(1, same.Frame());
+    Assert.True(scene.Play(node, run));
+    if (scene.Get(node).Visual is AnimatedSpriteVisual other)
+        Assert.Equal(2, other.Frame());
+    var plain = scene.Add(Node.Group("plain"));
+    Assert.False(scene.Play(plain, run));
+}
+
+test "the scene tells when an animation has ended"
+{
+    var scene = Scene.Create();
+    var node = scene.Add(Node.Animated("a", _ColorSheet(), SpriteAnimation.Once("boom", [0, 1], 10.0)));
+    scene.Update(0.1);
+    Assert.False(scene.IsAnimationFinished(node));
+    scene.Update(0.15);
+    Assert.True(scene.IsAnimationFinished(node));
+    scene.Restart(node);
+    Assert.False(scene.IsAnimationFinished(node));
+}
+
+test "the renderer draws the current frame"
+{
+    var renderer = Renderer2D.Create(4, 4);
+    var scene = Scene.Create();
+    var node = scene.Add(Node.Animated("a", _ColorSheet(), SpriteAnimation.Looping("a", [0, 1, 2], 10.0)).At(2.0, 2.0));
+    renderer.Draw(scene);
+    Assert.Equal(0xFFFF0000u, renderer.Screen.Pixels[1 * 4 + 1]);
+    scene.Update(0.2);
+    renderer.Draw(scene);
+    Assert.Equal(0xFF0000FFu, renderer.Screen.Pixels[1 * 4 + 1]);
+    scene.SetFlip(node, Flip.Horizontal);
+    scene.SetScale(node, 2.0);   // scaled: the general path, mirrored
+    renderer.Draw(scene);
+    Assert.Equal(0xFF0000FFu, renderer.Screen.Pixels[0 * 4 + 0]);
+}

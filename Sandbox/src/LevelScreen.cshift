@@ -1,0 +1,208 @@
+/// A box dropped with the mouse; it explodes after a few seconds.
+struct DroppedBox
+{
+    Handle<Node> Node;
+    double Age;
+}
+
+/// The level: a small solar system and a ship that flies through it, seen by a camera that follows the ship.
+struct LevelScreen : IGame
+{
+    const double Turn = 3.0;          // radians a second
+    const double Thrust = 160.0;      // pixels a second squared
+    const double Drag = 0.6;          // the part of the speed lost each second
+    const double BoxLife = 5.0;       // seconds
+
+    Scene Scene;
+    Handle<Node> PlanetOrbit;
+    Handle<Node> Planet;
+    Handle<Node> MoonOrbit;
+    Handle<Node> Ship;
+    Handle<Node> Turret;
+    Handle<Node> Flame;
+    Vector2 Velocity;
+    List<DroppedBox> Boxes;
+    List<Handle<Node>> Explosions;
+    SpriteSheet ExplosionSheet;
+    bool CameraTurns;
+    double DeltaTime;
+    Random Random;
+    ScreenChange Change;
+
+    static LevelScreen Create()
+    {
+        var random = Random.Create(7);
+        var scene = Scene.Create();
+        scene.Background = Color.FromRgb(0x070B1Au);
+
+        // stars far behind everything
+        var stars = scene.Add(Node.Group("stars").OnLayer(-10));
+        for (var i = 0; i < 400; i += 1)
+        {
+            double x = random.NextDouble() * 1600.0 - 800.0;
+            double y = random.NextDouble() * 1600.0 - 800.0;
+            int light = random.Next(90, 255);
+            scene.Add(stars, Node.Rectangle("star", 1.0, 1.0, Color.FromRgb(light, light, light)).At(x, y));
+        }
+
+        // sun > planet orbit > planet > moon orbit > moon: each level turns everything below it
+        var system = scene.Add(Node.Group("system"));
+        scene.Add(system, Node.Circle("sun", 26.0, Color.FromRgb(0xFFC43Du)));
+        var planetOrbit = scene.Add(system, Node.Group("planet orbit"));
+        var planet = scene.Add(planetOrbit, Node.Circle("planet", 9.0, Color.FromRgb(0x3D8BFFu)).At(130.0, 0.0));
+        scene.Add(planet, Node.Rectangle("station", 4.0, 4.0, Color.FromRgb(0xFF5A5Au)).At(11.0, 0.0));
+        var moonOrbit = scene.Add(planet, Node.Group("moon orbit"));
+        scene.Add(moonOrbit, Node.Circle("moon", 3.0, Color.FromRgb(0xB8B8B8u)).At(24.0, 0.0));
+
+        // the ship with a turret and a flame; both are children, so they fly and turn with it
+        var ship = scene.Add(Node.Sprite("ship", Art.Ship()).At(0.0, 220.0).OnLayer(5));
+        var flame = scene.Add(ship, Node.Animated("flame", Art.Flame(), SpriteAnimation.Looping("flicker", [0, 1, 2], 12.0))
+            .At(0.0, 6.0)
+            .OnLayer(-1));
+        var turret = scene.Add(ship, Node.Rectangle("turret", 2.0, 7.0, Color.FromRgb(0xF2B233u)).At(0.0, 1.0).OnLayer(1));
+        // the turret turns around its foot, not its middle
+        var t = scene.Get(turret);
+        if (t.Visual is RectVisual rect)
+        {
+            rect.Origin = Vector2.Create(1.0, 7.0);
+            scene.SetVisual(turret, rect);
+        }
+
+        var level = LevelScreen
+        {
+            Scene = scene,
+            PlanetOrbit = planetOrbit,
+            Planet = planet,
+            MoonOrbit = moonOrbit,
+            Ship = ship,
+            Turret = turret,
+            Flame = flame,
+            Boxes = List<DroppedBox>.Create(),
+            Explosions = List<Handle<Node>>.Create(),
+            ExplosionSheet = Art.Explosion(),
+            Random = random,
+        };
+        level.Scene.Camera.CenterOn(scene.WorldPosition(ship), Width, Height);
+        return level;
+    }
+
+    void Update(ref Frame frame)
+    {
+        var input = frame.Input;
+        double dt = frame.DeltaTime;
+        DeltaTime = dt;
+        if (input.JustPressed(Key.Escape))
+        {
+            Change = ScreenChange.Title;
+            return;
+        }
+
+        // the solar system turns on its own
+        Scene.Rotate(PlanetOrbit, 0.15 * dt);
+        Scene.Rotate(Planet, 1.2 * dt);
+        Scene.Rotate(MoonOrbit, -2.5 * dt);
+
+        _Fly(input, dt);
+        if (input.IsDown(Key.Q))
+            Scene.Rotate(Turret, -Turn * dt);
+        if (input.IsDown(Key.E))
+            Scene.Rotate(Turret, Turn * dt);
+
+        _Zoom(input, dt);
+        if (input.JustPressed(Key.R))
+            CameraTurns = !CameraTurns;
+        Scene.Camera.Rotation = CameraTurns ? Scene.Rotation(Ship) : 0.0;
+        Scene.Camera.CenterOn(Scene.WorldPosition(Ship), frame.Width, frame.Height);
+
+        if (input.MousePressed)
+        {
+            var mouse = Vector2.Create((double)frame.Mouse.X, (double)frame.Mouse.Y);
+            _DropBox(Scene.Camera.ScreenToWorld(mouse, frame.Width, frame.Height));
+        }
+        _AgeBoxes(dt);
+        _EndExplosions();
+        Scene.Update(dt);   // the animations: the flame and the explosions
+    }
+
+    void Draw(ref Renderer2D renderer)
+    {
+        renderer.Draw(Scene);
+        // the HUD is drawn straight onto the picture, outside of the scene and its camera
+        var font = Font.Tiny5x7();
+        int fps = DeltaTime > 0.0 ? (int)Math.Round(1.0 / DeltaTime) : 0;
+        renderer.Canvas.Text(font, 4, 4, $"NODES {Scene.Count()}  ZOOM {Scene.Camera.Zoom:F2}  FPS {fps}", Color.White());
+        string camera = CameraTurns ? "R: CAMERA FIXED" : "R: CAMERA TURNS";
+        renderer.Canvas.Text(font, 4, Height - 10, "ARROWS: FLY  Q/E: TURRET  +/-: ZOOM  " + camera, Color.FromRgb(0x8899AAu));
+    }
+
+    void _Fly(const ref Input input, double dt)
+    {
+        if (input.IsDown(Key.Left) || input.IsDown(Key.A))
+            Scene.Rotate(Ship, -Turn * dt);
+        if (input.IsDown(Key.Right) || input.IsDown(Key.D))
+            Scene.Rotate(Ship, Turn * dt);
+        double heading = Scene.Rotation(Ship);
+        var forward = Vector2.Create(Math.Sin(heading), -Math.Cos(heading));
+        bool thrust = input.IsDown(Key.Up) || input.IsDown(Key.W);
+        if (thrust)
+            Velocity = Velocity.Add(forward.Scale(Thrust * dt));
+        if (input.IsDown(Key.Down) || input.IsDown(Key.S))
+            Velocity = Velocity.Add(forward.Scale(-0.5 * Thrust * dt));
+        Velocity = Velocity.Scale(Math.Max(0.0, 1.0 - Drag * dt));
+        Scene.Move(Ship, Velocity.Scale(dt));
+        Scene.SetVisible(Flame, thrust);
+    }
+
+    void _Zoom(const ref Input input, double dt)
+    {
+        double zoom = Scene.Camera.Zoom;
+        if (input.IsDown(Key.Plus))
+            zoom *= Math.Pow(2.0, dt);
+        if (input.IsDown(Key.Minus))
+            zoom /= Math.Pow(2.0, dt);
+        if (input.Wheel != 0)
+            zoom *= Math.Pow(1.15, (double)input.Wheel);
+        Scene.Camera.Zoom = Math.Clamp(zoom, 0.25, 6.0);
+    }
+
+    void _DropBox(Vector2 world)
+    {
+        var color = Color.FromHsv(Random.NextDouble() * 360.0, 0.7, 1.0);
+        var node = Scene.Add(Node.Rectangle("box", 8.0, 8.0, color).At(world.X, world.Y).Rotated(Random.NextDouble() * Math.PI));
+        Boxes.Add(DroppedBox { Node = node });
+    }
+
+    void _AgeBoxes(double dt)
+    {
+        for (var i = Boxes.Count() - 1; i >= 0; i -= 1)
+        {
+            var box = Boxes[i];
+            box.Age += dt;
+            if (box.Age >= BoxLife)
+            {
+                // the box goes up in an explosion that plays once (_EndExplosions removes it afterwards)
+                var at = Scene.WorldPosition(box.Node);
+                Explosions.Add(Scene.Add(Node.Animated("explosion", ExplosionSheet, SpriteAnimation.Once("boom", SpriteAnimation.Range(0, 8), 14.0))
+                    .At(at.X, at.Y)
+                    .OnLayer(2)));
+                Scene.Remove(box.Node);
+                Boxes.RemoveAt(i);
+                continue;
+            }
+            Scene.Rotate(box.Node, 2.0 * dt);
+            Boxes[i] = box;
+        }
+    }
+
+    void _EndExplosions()
+    {
+        for (var i = Explosions.Count() - 1; i >= 0; i -= 1)
+        {
+            if (Scene.IsAnimationFinished(Explosions[i]))
+            {
+                Scene.Remove(Explosions[i]);
+                Explosions.RemoveAt(i);
+            }
+        }
+    }
+}

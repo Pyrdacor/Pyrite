@@ -1,0 +1,106 @@
+namespace Pyrite;
+
+/// An object of a [Scene]: a transformation relative to its parent, what it shows, and its place in the graph.
+///
+/// Nodes are values; the scene keeps them and hands out a `Handle<Node>` for each. Make one with a factory
+/// (`Node.Sprite("hero", image).At(40.0, 80.0)`) and add it with [Scene.Add]. The links of the graph (`Parent`,
+/// `FirstChild`, ...) belong to the scene: it sets them, and [Scene.Set] keeps them.
+struct Node
+{
+    /// A name to find the node by ([Scene.Find]); need not be unique.
+    string Name;
+    /// The placement relative to the parent.
+    Transform2D Local;
+    /// What the node shows (nothing for a group).
+    Visual Visual;
+    /// The drawing order relative to the parent's: higher is drawn later (on top). Nodes of the same layer are drawn in
+    /// the order of the graph: parents before children, earlier siblings first.
+    int Layer;
+    /// Hides the node and all of its children.
+    bool Hidden;
+
+    /// The parent (none for the root). Set by the scene.
+    Handle<Node> Parent;
+    /// The first child. Set by the scene.
+    Handle<Node> FirstChild;
+    /// The last child. Set by the scene.
+    Handle<Node> LastChild;
+    /// The next sibling. Set by the scene.
+    Handle<Node> NextSibling;
+    /// The previous sibling. Set by the scene.
+    Handle<Node> PreviousSibling;
+
+    /// A node that shows nothing: a group that moves its children together.
+    static Node Group(string name)
+    {
+        return Node { Name = name, Local = Transform2D.Identity() };
+    }
+
+    /// A node that shows a whole image, centered on its position.
+    static Node Sprite(string name, Image image)
+    {
+        return Node { Name = name, Local = Transform2D.Identity(), Visual = SpriteVisual.Create(image) };
+    }
+
+    /// A node that shows the part `source` of an image (a frame of a sprite sheet), centered on its position.
+    static Node Sprite(string name, Image image, Rect source)
+    {
+        return Node { Name = name, Local = Transform2D.Identity(), Visual = SpriteVisual.Create(image, source) };
+    }
+
+    /// A node that plays `animation` with the frames of `sheet`, centered on its position.
+    static Node Animated(string name, SpriteSheet sheet, SpriteAnimation animation)
+    {
+        return Node { Name = name, Local = Transform2D.Identity(), Visual = AnimatedSpriteVisual.Create(sheet, animation) };
+    }
+
+    /// A node that shows a filled rectangle, centered on its position.
+    static Node Rectangle(string name, double width, double height, Color color)
+    {
+        return Node { Name = name, Local = Transform2D.Identity(), Visual = RectVisual.Create(width, height, color) };
+    }
+
+    /// A node that shows a filled circle around its position.
+    static Node Circle(string name, double radius, Color color)
+    {
+        return Node { Name = name, Local = Transform2D.Identity(), Visual = CircleVisual { Radius = radius, Color = color } };
+    }
+
+    /// A node that shows a line of text, its top left corner at its position.
+    static Node Label(string name, string text, Font font, Color color)
+    {
+        return Node { Name = name, Local = Transform2D.Identity(), Visual = TextVisual { Text = text, Font = font, Color = color } };
+    }
+
+    /// This node, placed at `x`, `y` relative to its parent.
+    Node At(double x, double y)
+    {
+        var node = this;
+        node.Local.Position = Vector2.Create(x, y);
+        return node;
+    }
+
+    /// This node, turned by `radians`.
+    Node Rotated(double radians)
+    {
+        var node = this;
+        node.Local.Rotation = radians;
+        return node;
+    }
+
+    /// This node, scaled by `factor` in both directions.
+    Node Scaled(double factor)
+    {
+        var node = this;
+        node.Local.Scale = Vector2.Create(factor, factor);
+        return node;
+    }
+
+    /// This node, on the layer `layer` (relative to its parent).
+    Node OnLayer(int layer)
+    {
+        var node = this;
+        node.Layer = layer;
+        return node;
+    }
+}

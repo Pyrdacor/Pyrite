@@ -1,0 +1,109 @@
+namespace Pyrite;
+
+/// A sequence of frames of a sprite sheet: a walk cycle, an explosion.
+struct SpriteAnimation
+{
+    /// A name, so that [Scene.Play] can tell whether this animation is already playing.
+    string Name;
+    /// The frames of the sheet (counted row by row), in the order they are shown.
+    int[] Frames;
+    /// How many frames are shown a second.
+    double FramesPerSecond;
+    /// Whether it starts again after the last frame; otherwise it stays on the last frame.
+    bool Loop;
+
+    /// An animation that repeats `frames`.
+    static SpriteAnimation Looping(string name, int[] frames, double framesPerSecond)
+    {
+        return SpriteAnimation { Name = name, Frames = frames, FramesPerSecond = framesPerSecond, Loop = true };
+    }
+
+    /// An animation that shows `frames` once and then stays on the last one.
+    static SpriteAnimation Once(string name, int[] frames, double framesPerSecond)
+    {
+        return SpriteAnimation { Name = name, Frames = frames, FramesPerSecond = framesPerSecond };
+    }
+
+    /// The frames `first` to `first + count - 1`, in this order.
+    static int[] Range(int first, int count)
+    {
+        var frames = new int[count];
+        for (var i = 0; i < count; i += 1)
+            frames[i] = first + i;
+        return frames;
+    }
+
+    /// The seconds from the first frame to the end of the last one.
+    double Duration()
+    {
+        if (FramesPerSecond <= 0.0)
+            return 0.0;
+        return (double)Frames.Length / FramesPerSecond;
+    }
+}
+
+/// Frames of a sprite sheet that change over time, turned, scaled and mirrored with their node. [Scene.Update]
+/// advances the time, [Scene.Play] changes the animation.
+struct AnimatedSpriteVisual
+{
+    /// The sheet with the frames.
+    SpriteSheet Sheet;
+    /// What is playing.
+    SpriteAnimation Animation;
+    /// The seconds since the animation started (wrapped for a looping one).
+    double Time;
+    /// Stops the time.
+    bool Paused;
+    /// The point of a frame, in its pixels, that lies at the node's position (and that it turns around).
+    Vector2 Origin;
+    /// Mirrors the frames.
+    Flip Flip;
+
+    /// `animation` from its start, the frames centered on the node.
+    static AnimatedSpriteVisual Create(SpriteSheet sheet, SpriteAnimation animation)
+    {
+        return AnimatedSpriteVisual
+        {
+            Sheet = sheet,
+            Animation = animation,
+            Origin = Vector2.Create((double)sheet.FrameWidth / 2.0, (double)sheet.FrameHeight / 2.0),
+        };
+    }
+
+    /// The position in the animation's list of frames that is shown now.
+    int Step()
+    {
+        int count = Animation.Frames.Length;
+        if (count == 0 || Animation.FramesPerSecond <= 0.0)
+            return 0;
+        int step = (int)Math.Floor(Time * Animation.FramesPerSecond);
+        if (Animation.Loop)
+            return step % count;
+        return Math.Min(step, count - 1);
+    }
+
+    /// The frame of the sheet that is shown now.
+    int Frame()
+    {
+        if (Animation.Frames.Length == 0)
+            return 0;
+        return Animation.Frames[Step()];
+    }
+
+    /// Whether an animation that does not loop has shown its last frame for its full time.
+    bool IsFinished()
+    {
+        return !Animation.Loop && Time >= Animation.Duration();
+    }
+
+    /// Lets `seconds` pass (unless paused).
+    void Advance(double seconds)
+    {
+        if (Paused)
+            return;
+        Time += seconds;
+        double duration = Animation.Duration();
+        if (Animation.Loop && duration > 0.0 && Time >= duration)
+            Time -= duration * Math.Floor(Time / duration); // keeps the time small, so it does not lose precision
+    }
+}

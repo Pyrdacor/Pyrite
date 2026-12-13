@@ -1,0 +1,126 @@
+//! Pyrite: a game framework for CShift. Scenes hold a graph of nodes with 2D transformations; a renderer draws them
+//! into the picture of a window, and `App.Run` drives the frames of a game.
+namespace Pyrite;
+
+/// An affine transformation of the plane: `x' = A * x + C * y + Tx`, `y' = B * x + D * y + Ty`.
+///
+/// The y axis points down (as on the screen), so a positive rotation turns clockwise. `a.Multiply(b)` applies `b`
+/// first and `a` after it, as in `world = parent.Multiply(local)`.
+struct Matrix2D
+{
+    /// The x axis after the transformation, x part.
+    double A;
+    /// The x axis after the transformation, y part.
+    double B;
+    /// The y axis after the transformation, x part.
+    double C;
+    /// The y axis after the transformation, y part.
+    double D;
+    /// The movement in x.
+    double Tx;
+    /// The movement in y.
+    double Ty;
+
+    /// The transformation that changes nothing.
+    static Matrix2D Identity()
+    {
+        return Matrix2D { A = 1.0, D = 1.0 };
+    }
+
+    /// A movement by `x`, `y`.
+    static Matrix2D Translation(double x, double y)
+    {
+        return Matrix2D { A = 1.0, D = 1.0, Tx = x, Ty = y };
+    }
+
+    /// A rotation by `radians` around the origin (clockwise on the screen).
+    static Matrix2D Rotation(double radians)
+    {
+        double c = Math.Cos(radians);
+        double s = Math.Sin(radians);
+        return Matrix2D { A = c, B = s, C = -s, D = c };
+    }
+
+    /// A scaling by `sx`, `sy` from the origin.
+    static Matrix2D Scaling(double sx, double sy)
+    {
+        return Matrix2D { A = sx, D = sy };
+    }
+
+    /// The transformation that applies `other` first and then this one.
+    Matrix2D Multiply(Matrix2D other)
+    {
+        return Matrix2D
+        {
+            A = A * other.A + C * other.B,
+            B = B * other.A + D * other.B,
+            C = A * other.C + C * other.D,
+            D = B * other.C + D * other.D,
+            Tx = A * other.Tx + C * other.Ty + Tx,
+            Ty = B * other.Tx + D * other.Ty + Ty,
+        };
+    }
+
+    /// Where the point `p` goes.
+    Vector2 Transform(Vector2 p)
+    {
+        return Vector2.Create(A * p.X + C * p.Y + Tx, B * p.X + D * p.Y + Ty);
+    }
+
+    /// Where the point `x`, `y` goes.
+    Vector2 Transform(double x, double y)
+    {
+        return Vector2.Create(A * x + C * y + Tx, B * x + D * y + Ty);
+    }
+
+    /// Where the direction `v` goes (without the movement).
+    Vector2 TransformVector(Vector2 v)
+    {
+        return Vector2.Create(A * v.X + C * v.Y, B * v.X + D * v.Y);
+    }
+
+    /// The factor by which areas grow; negative when the transformation mirrors.
+    double Determinant()
+    {
+        return A * D - B * C;
+    }
+
+    /// The transformation that undoes this one, or `null` when it squeezes the plane flat (a scale of 0).
+    Optional<Matrix2D> Inverse()
+    {
+        double det = Determinant();
+        if (Math.Abs(det) < 1e-12)
+            return null;
+        double ia = D / det;
+        double ib = -B / det;
+        double ic = -C / det;
+        double id = A / det;
+        return Matrix2D
+        {
+            A = ia,
+            B = ib,
+            C = ic,
+            D = id,
+            Tx = -(ia * Tx + ic * Ty),
+            Ty = -(ib * Tx + id * Ty),
+        };
+    }
+
+    /// Where the origin goes: the movement part.
+    Vector2 Offset()
+    {
+        return Vector2.Create(Tx, Ty);
+    }
+
+    /// Whether the transformation only moves (no rotation, scaling or mirroring).
+    bool IsTranslationOnly()
+    {
+        return A == 1.0 && B == 0.0 && C == 0.0 && D == 1.0;
+    }
+
+    /// The matrix as text, for debugging.
+    string ToString()
+    {
+        return $"[{A:F3} {C:F3} {Tx:F2}; {B:F3} {D:F3} {Ty:F2}]";
+    }
+}

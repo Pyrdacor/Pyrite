@@ -1,0 +1,58 @@
+namespace Pyrite;
+
+/// The view of a 2D scene: which part of the world the screen shows.
+///
+/// Without zoom and rotation, the world point `Position` lies at the top left corner of the screen (so world and
+/// screen pixels are the same at first). `Zoom` and `Rotation` act around the middle of the screen.
+struct Camera2D
+{
+    /// The world point at the top left corner of the screen (before zoom and rotation).
+    Vector2 Position;
+    /// The magnification: 2 shows everything twice as large.
+    double Zoom;
+    /// The rotation of the view in radians: the world turns the other way on the screen.
+    double Rotation;
+
+    /// A camera at the world's origin, zoom 1, not rotated.
+    static Camera2D Create()
+    {
+        return Camera2D { Zoom = 1.0 };
+    }
+
+    /// The matrix from world space to the pixels of a screen of `width` x `height`.
+    Matrix2D View(int width, int height)
+    {
+        double cx = (double)width / 2.0;
+        double cy = (double)height / 2.0;
+        return Matrix2D.Translation(cx, cy)
+            .Multiply(Matrix2D.Rotation(-Rotation))
+            .Multiply(Matrix2D.Scaling(Zoom, Zoom))
+            .Multiply(Matrix2D.Translation(-Position.X - cx, -Position.Y - cy));
+    }
+
+    /// Moves the camera so that the world point `target` lies in the middle of a screen of `width` x `height`.
+    void CenterOn(Vector2 target, int width, int height)
+    {
+        Position = Vector2.Create(target.X - (double)width / 2.0, target.Y - (double)height / 2.0);
+    }
+
+    /// The world point in the middle of a screen of `width` x `height`.
+    Vector2 Center(int width, int height)
+    {
+        return Vector2.Create(Position.X + (double)width / 2.0, Position.Y + (double)height / 2.0);
+    }
+
+    /// The world point under the screen pixel `screen` (a mouse position, for example).
+    Vector2 ScreenToWorld(Vector2 screen, int width, int height)
+    {
+        if (View(width, height).Inverse() is Matrix2D inverse)
+            return inverse.Transform(screen);
+        return Position;
+    }
+
+    /// The screen pixel of the world point `world`.
+    Vector2 WorldToScreen(Vector2 world, int width, int height)
+    {
+        return View(width, height).Transform(world);
+    }
+}

@@ -1,0 +1,43 @@
+namespace Pyrite;
+
+/// The placement of a node relative to its parent: scaled first, then rotated, then moved to `Position`.
+///
+/// The zero value has a scale of 0 and makes a node invisible: start from [Transform2D.Identity] or
+/// [Transform2D.At].
+struct Transform2D
+{
+    /// Where the node's origin lies in the parent's space.
+    Vector2 Position;
+    /// The rotation in radians (clockwise on the screen).
+    double Rotation;
+    /// The scale along the node's own x and y axes (1 is the natural size, negative mirrors).
+    Vector2 Scale;
+
+    /// No movement, no rotation, a scale of 1.
+    static Transform2D Identity()
+    {
+        return Transform2D { Scale = Vector2.Create(1.0, 1.0) };
+    }
+
+    /// Placed at `x`, `y`, not rotated, a scale of 1.
+    static Transform2D At(double x, double y)
+    {
+        return Transform2D { Position = Vector2.Create(x, y), Scale = Vector2.Create(1.0, 1.0) };
+    }
+
+    /// The matrix from the node's space to the parent's space.
+    Matrix2D ToMatrix()
+    {
+        double c = Math.Cos(Rotation);
+        double s = Math.Sin(Rotation);
+        return Matrix2D
+        {
+            A = c * Scale.X,
+            B = s * Scale.X,
+            C = -s * Scale.Y,
+            D = c * Scale.Y,
+            Tx = Position.X,
+            Ty = Position.Y,
+        };
+    }
+}

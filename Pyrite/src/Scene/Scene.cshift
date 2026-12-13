@@ -1,0 +1,531 @@
+namespace Pyrite;
+
+/// A scene: a graph of [Node]s under one root, a camera, and the color behind everything.
+///
+/// Every node has a transformation relative to its parent, so moving, turning or scaling a node does the same to all
+/// of its children. Nodes are reached by the `Handle<Node>` that [Scene.Add] returns; a handle of a removed node is
+/// stale (the scene's methods panic on it, [Scene.Contains] tells).
+///
+/// Like a `List`, a scene shares its nodes with its copies; only `Camera` and `Background` are values of each copy.
+///
+/// ```
+/// var scene = Scene.Create();
+/// var ship = scene.Add(Node.Sprite("ship", shipImage).At(160.0, 90.0));
+/// var gun = scene.Add(ship, Node.Rectangle("gun", 4.0, 10.0, Color.Gray()).At(0.0, -8.0));
+/// scene.Rotate(ship, 0.5);   // the gun turns with the ship
+/// ```
+struct Scene
+{
+    /// The view of the scene.
+    Camera2D Camera;
+    /// The color the renderer clears the screen with before it draws the scene; transparent (the zero value) leaves
+    /// the screen as it is.
+    Color Background;
+
+    SlotMap<Node> _nodes;
+    Handle<Node> _root;
+
+    /// An empty scene: only the root, a camera at the origin, a black background.
+    static Scene Create()
+    {
+        var nodes = SlotMap<Node>.Create();
+        var root = nodes.Add(Node.Group("root"));
+        return Scene { Camera = Camera2D.Create(), Background = Color.Black(), _nodes = nodes, _root = root };
+    }
+
+    /// The root: the node that all others hang from. It cannot be removed.
+    Handle<Node> Root()
+    {
+        return _root;
+    }
+
+    /// The number of nodes, the root included.
+    int Count()
+    {
+        return _nodes.Count();
+    }
+
+    /// Whether `node` is a node of the scene (false once it was removed).
+    bool Contains(Handle<Node> node)
+    {
+        return _nodes.Contains(node);
+    }
+
+    /// The node `node` (a copy: change it and give it back with [Scene.Set]).
+    Node Get(Handle<Node> node)
+    {
+        return _nodes[node];
+    }
+
+    /// Replaces the node `node` by `value`, keeping its place in the graph (the links of `value` are ignored).
+    void Set(Handle<Node> node, Node value)
+    {
+        var old = _nodes[node];
+        value.Parent = old.Parent;
+        value.FirstChild = old.FirstChild;
+        value.LastChild = old.LastChild;
+        value.NextSibling = old.NextSibling;
+        value.PreviousSibling = old.PreviousSibling;
+        _nodes[node] = value;
+    }
+
+    // ---- the graph ----
+
+    /// Adds `node` as the last child of the root and returns its handle.
+    Handle<Node> Add(Node node)
+    {
+        return Add(_root, node);
+    }
+
+    /// Adds `node` as the last child of `parent` (drawn after its siblings) and returns its handle.
+    /// @panics when `parent` is not a node of the scene.
+    Handle<Node> Add(Handle<Node> parent, Node node)
+    {
+        if (!_nodes.Contains(parent))
+            Environment.Panic("Scene.Add: the parent " + parent.ToString() + " is not a node of the scene");
+        node.Parent = new();
+        node.FirstChild = new();
+        node.LastChild = new();
+        node.NextSibling = new();
+        node.PreviousSibling = new();
+        var handle = _nodes.Add(node);
+        _Attach(handle, parent);
+        return handle;
+    }
+
+    /// Removes `node` with all of its children; their handles become stale. Returns false for the root and for a node
+    /// that is not in the scene.
+    bool Remove(Handle<Node> node)
+    {
+        if (!_nodes.Contains(node) || node.Equals(_root))
+            return false;
+        _Detach(node);
+        _RemoveTree(node);
+        return true;
+    }
+
+    /// Moves `node` (with its children) under `parent`, as its last child. Its transformation stays relative, so it
+    /// jumps along with the new parent. Returns false when that would make a node its own ancestor, or for the root.
+    /// @panics when a handle is not a node of the scene.
+    bool SetParent(Handle<Node> node, Handle<Node> parent)
+    {
+        if (!_nodes.Contains(node) || !_nodes.Contains(parent))
+            Environment.Panic("Scene.SetParent: a handle is not a node of the scene");
+        if (node.Equals(_root) || IsAncestor(node, parent))
+            return false;
+        _Detach(node);
+        _Attach(node, parent);
+        return true;
+    }
+
+    /// Moves `node` under `parent` and changes its transformation so that it stays where it is on the screen.
+    /// Returns false like [Scene.SetParent], and when the new parent is scaled to 0.
+    bool SetParentKeepWorld(Handle<Node> node, Handle<Node> parent)
+    {
+        var world = WorldMatrix(node);
+        if (WorldMatrix(parent).Inverse() is not Matrix2D toParent)
+            return false;
+        if (!SetParent(node, parent))
+            return false;
+        SetLocal(node, Decompose(toParent.Multiply(world)));
+        return true;
+    }
+
+    /// Whether `ancestor` is `node` itself or lies above it in the graph.
+    bool IsAncestor(Handle<Node> ancestor, Handle<Node> node)
+    {
+        var current = node;
+        while (!current.IsNone())
+        {
+            if (current.Equals(ancestor))
+                return true;
+            current = _nodes[current].Parent;
+        }
+        return false;
+    }
+
+    /// The parent of `node` (none for the root).
+    Handle<Node> Parent(Handle<Node> node)
+    {
+        return _nodes[node].Parent;
+    }
+
+    /// The children of `node`, in drawing order.
+    Handle<Node>[] Children(Handle<Node> node)
+    {
+        var list = List<Handle<Node>>.Create();
+        var child = _nodes[node].FirstChild;
+        while (!child.IsNone())
+        {
+            list.Add(child);
+            child = _nodes[child].NextSibling;
+        }
+        return list.ToArray();
+    }
+
+    /// Moves `node` to the end of its siblings, so that it is drawn over them (in its layer).
+    void BringToFront(Handle<Node> node)
+    {
+        if (node.Equals(_root))
+            return;
+        var parent = _nodes[node].Parent;
+        _Detach(node);
+        _Attach(node, parent);
+    }
+
+    /// The first node named `name`, searched depth first from the root; `null` if there is none.
+    Optional<Handle<Node>> Find(string name)
+    {
+        return FindBelow(_root, name);
+    }
+
+    /// The first node named `name` among `node` and everything below it, depth first; `null` if there is none.
+    Optional<Handle<Node>> FindBelow(Handle<Node> node, string name)
+    {
+        if (_nodes[node].Name == name)
+            return node;
+        var child = _nodes[node].FirstChild;
+        while (!child.IsNone())
+        {
+            if (FindBelow(child, name) is Handle<Node> found)
+                return found;
+            child = _nodes[child].NextSibling;
+        }
+        return null;
+    }
+
+    // ---- transformations ----
+
+    /// The placement of `node` relative to its parent.
+    Transform2D Local(Handle<Node> node)
+    {
+        return _nodes[node].Local;
+    }
+
+    /// Sets the placement of `node` relative to its parent.
+    void SetLocal(Handle<Node> node, Transform2D local)
+    {
+        var n = _nodes[node];
+        n.Local = local;
+        _nodes[node] = n;
+    }
+
+    /// The position of `node` relative to its parent.
+    Vector2 Position(Handle<Node> node)
+    {
+        return _nodes[node].Local.Position;
+    }
+
+    /// Places `node` at `position` relative to its parent.
+    void SetPosition(Handle<Node> node, Vector2 position)
+    {
+        var n = _nodes[node];
+        n.Local.Position = position;
+        _nodes[node] = n;
+    }
+
+    /// Places `node` at `x`, `y` relative to its parent.
+    void SetPosition(Handle<Node> node, double x, double y)
+    {
+        SetPosition(node, Vector2.Create(x, y));
+    }
+
+    /// Moves `node` by `delta` in its parent's space.
+    void Move(Handle<Node> node, Vector2 delta)
+    {
+        var n = _nodes[node];
+        n.Local.Position = n.Local.Position.Add(delta);
+        _nodes[node] = n;
+    }
+
+    /// Moves `node` by `dx`, `dy` in its parent's space.
+    void Move(Handle<Node> node, double dx, double dy)
+    {
+        Move(node, Vector2.Create(dx, dy));
+    }
+
+    /// The rotation of `node` relative to its parent, in radians.
+    double Rotation(Handle<Node> node)
+    {
+        return _nodes[node].Local.Rotation;
+    }
+
+    /// Sets the rotation of `node` relative to its parent, in radians.
+    void SetRotation(Handle<Node> node, double radians)
+    {
+        var n = _nodes[node];
+        n.Local.Rotation = radians;
+        _nodes[node] = n;
+    }
+
+    /// Turns `node` by `radians` (clockwise on the screen), with all of its children.
+    void Rotate(Handle<Node> node, double radians)
+    {
+        var n = _nodes[node];
+        n.Local.Rotation = _WrapAngle(n.Local.Rotation + radians);
+        _nodes[node] = n;
+    }
+
+    /// The scale of `node` relative to its parent.
+    Vector2 Scale(Handle<Node> node)
+    {
+        return _nodes[node].Local.Scale;
+    }
+
+    /// Scales `node` by `factor` in both directions (relative to its parent).
+    void SetScale(Handle<Node> node, double factor)
+    {
+        SetScale(node, factor, factor);
+    }
+
+    /// Scales `node` by `sx`, `sy` along its own axes (relative to its parent).
+    void SetScale(Handle<Node> node, double sx, double sy)
+    {
+        var n = _nodes[node];
+        n.Local.Scale = Vector2.Create(sx, sy);
+        _nodes[node] = n;
+    }
+
+    /// The matrix from the space of `node` to world space: its transformation and those of all its ancestors.
+    Matrix2D WorldMatrix(Handle<Node> node)
+    {
+        var matrix = _nodes[node].Local.ToMatrix();
+        var parent = _nodes[node].Parent;
+        while (!parent.IsNone())
+        {
+            matrix = _nodes[parent].Local.ToMatrix().Multiply(matrix);
+            parent = _nodes[parent].Parent;
+        }
+        return matrix;
+    }
+
+    /// Where the origin of `node` lies in world space.
+    Vector2 WorldPosition(Handle<Node> node)
+    {
+        return WorldMatrix(node).Offset();
+    }
+
+    /// The point `local` of the space of `node` in world space.
+    Vector2 ToWorld(Handle<Node> node, Vector2 local)
+    {
+        return WorldMatrix(node).Transform(local);
+    }
+
+    /// The world point `world` in the space of `node`; the origin of the node if it is scaled to 0.
+    Vector2 FromWorld(Handle<Node> node, Vector2 world)
+    {
+        if (WorldMatrix(node).Inverse() is Matrix2D inverse)
+            return inverse.Transform(world);
+        return Vector2.Zero();
+    }
+
+    /// The transformation that `matrix` makes, as position, rotation and scale. A matrix that shears (a node turned
+    /// under a parent scaled unevenly) cannot be shown exactly: the shear is lost.
+    static Transform2D Decompose(Matrix2D matrix)
+    {
+        double sx = Math.Sqrt(matrix.A * matrix.A + matrix.B * matrix.B);
+        double rotation = Math.Atan2(matrix.B, matrix.A);
+        double sy = sx > 0.0 ? matrix.Determinant() / sx : Math.Sqrt(matrix.C * matrix.C + matrix.D * matrix.D);
+        return Transform2D { Position = matrix.Offset(), Rotation = rotation, Scale = Vector2.Create(sx, sy) };
+    }
+
+    // ---- other properties ----
+
+    /// Shows or hides `node` with all of its children.
+    void SetVisible(Handle<Node> node, bool visible)
+    {
+        var n = _nodes[node];
+        n.Hidden = !visible;
+        _nodes[node] = n;
+    }
+
+    /// Whether `node` and all of its ancestors are shown.
+    bool IsVisible(Handle<Node> node)
+    {
+        var current = node;
+        while (!current.IsNone())
+        {
+            if (_nodes[current].Hidden)
+                return false;
+            current = _nodes[current].Parent;
+        }
+        return true;
+    }
+
+    /// Sets the layer of `node` relative to its parent (higher is drawn on top).
+    void SetLayer(Handle<Node> node, int layer)
+    {
+        var n = _nodes[node];
+        n.Layer = layer;
+        _nodes[node] = n;
+    }
+
+    /// Sets what `node` shows.
+    void SetVisual(Handle<Node> node, Visual visual)
+    {
+        var n = _nodes[node];
+        n.Visual = visual;
+        _nodes[node] = n;
+    }
+
+    /// Mirrors what `node` shows (a sprite or an animated sprite; other visuals stay as they are).
+    void SetFlip(Handle<Node> node, Flip flip)
+    {
+        var n = _nodes[node];
+        switch (n.Visual)
+        {
+            case SpriteVisual sprite:
+                sprite.Flip = flip;
+                n.Visual = sprite;
+                break;
+            case AnimatedSpriteVisual animated:
+                animated.Flip = flip;
+                n.Visual = animated;
+                break;
+            default:
+                return;
+        }
+        _nodes[node] = n;
+    }
+
+    // ---- animations ----
+
+    /// Lets `seconds` pass for every animated sprite of the scene (call it once a frame with `frame.DeltaTime`).
+    void Update(double seconds)
+    {
+        foreach (var (handle, node) in _nodes)
+        {
+            if (node.Visual is AnimatedSpriteVisual animated)
+            {
+                if (animated.Paused)
+                    continue;
+                animated.Advance(seconds);
+                var n = node;
+                n.Visual = animated;
+                _nodes[handle] = n;
+            }
+        }
+    }
+
+    /// Plays `animation` on the animated sprite `node` from its start; an animation of the same name that is already
+    /// playing goes on (so that calling this every frame is fine). Returns false if `node` is no animated sprite.
+    bool Play(Handle<Node> node, SpriteAnimation animation)
+    {
+        var n = _nodes[node];
+        if (n.Visual is not AnimatedSpriteVisual animated)
+            return false;
+        if (animated.Animation.Name == animation.Name && !animated.IsFinished())
+            return true;
+        animated.Animation = animation;
+        animated.Time = 0.0;
+        n.Visual = animated;
+        _nodes[node] = n;
+        return true;
+    }
+
+    /// Starts the animation of `node` again from its first frame.
+    void Restart(Handle<Node> node)
+    {
+        var n = _nodes[node];
+        if (n.Visual is AnimatedSpriteVisual animated)
+        {
+            animated.Time = 0.0;
+            n.Visual = animated;
+            _nodes[node] = n;
+        }
+    }
+
+    /// Stops or continues the time of the animation of `node`.
+    void SetPaused(Handle<Node> node, bool paused)
+    {
+        var n = _nodes[node];
+        if (n.Visual is AnimatedSpriteVisual animated)
+        {
+            animated.Paused = paused;
+            n.Visual = animated;
+            _nodes[node] = n;
+        }
+    }
+
+    /// Whether the animation of `node` does not loop and has ended (false for a node that is no animated sprite).
+    bool IsAnimationFinished(Handle<Node> node)
+    {
+        if (_nodes[node].Visual is AnimatedSpriteVisual animated)
+            return animated.IsFinished();
+        return false;
+    }
+
+    // ---- internals ----
+
+    // appends 'node' (whose links are cleared) to the children of 'parent'
+    void _Attach(Handle<Node> node, Handle<Node> parent)
+    {
+        var n = _nodes[node];
+        var p = _nodes[parent];
+        n.Parent = parent;
+        n.NextSibling = new();
+        n.PreviousSibling = p.LastChild;
+        if (p.LastChild.IsNone())
+            p.FirstChild = node;
+        else
+        {
+            var last = _nodes[p.LastChild];
+            last.NextSibling = node;
+            _nodes[p.LastChild] = last;
+        }
+        p.LastChild = node;
+        _nodes[parent] = p;
+        _nodes[node] = n;
+    }
+
+    // takes 'node' out of the children of its parent; its own children stay with it
+    void _Detach(Handle<Node> node)
+    {
+        var n = _nodes[node];
+        if (n.Parent.IsNone())
+            return;
+        var p = _nodes[n.Parent];
+        if (n.PreviousSibling.IsNone())
+            p.FirstChild = n.NextSibling;
+        else
+        {
+            var previous = _nodes[n.PreviousSibling];
+            previous.NextSibling = n.NextSibling;
+            _nodes[n.PreviousSibling] = previous;
+        }
+        if (n.NextSibling.IsNone())
+            p.LastChild = n.PreviousSibling;
+        else
+        {
+            var next = _nodes[n.NextSibling];
+            next.PreviousSibling = n.PreviousSibling;
+            _nodes[n.NextSibling] = next;
+        }
+        _nodes[n.Parent] = p;
+        n.Parent = new();
+        n.NextSibling = new();
+        n.PreviousSibling = new();
+        _nodes[node] = n;
+    }
+
+    void _RemoveTree(Handle<Node> node)
+    {
+        var child = _nodes[node].FirstChild;
+        while (!child.IsNone())
+        {
+            var next = _nodes[child].NextSibling;
+            _RemoveTree(child);
+            child = next;
+        }
+        _nodes.Remove(node);
+    }
+
+    // keeps a rotation that grows every frame from losing precision
+    static double _WrapAngle(double radians)
+    {
+        double turn = 2.0 * Math.PI;
+        if (radians > Math.PI || radians < -Math.PI)
+            return radians - turn * Math.Floor((radians + Math.PI) / turn);
+        return radians;
+    }
+}
