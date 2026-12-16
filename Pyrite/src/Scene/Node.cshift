@@ -87,6 +87,13 @@ struct Node
         return Node { Name = name, Local = Transform2D.Identity(), Tint = Color.White(), Visual = ImageTextVisual.Centered(text, font, color) };
     }
 
+    /// A node that shows `text` in the image font `font`, the point `anchor` of it (a share of its size) at its
+    /// position: (1, 0) for a text whose top right corner is there.
+    static Node AnchoredLabel(string name, string text, ImageFont font, Color color, Vector2 anchor)
+    {
+        return Node { Name = name, Local = Transform2D.Identity(), Tint = Color.White(), Visual = ImageTextVisual.Anchored(text, font, color, anchor) };
+    }
+
     /// A node that shows the tile map `map`, its top left corner at its position.
     static Node Tiles(string name, TileMap map)
     {
@@ -97,6 +104,13 @@ struct Node
     static Node Particles(string name, ParticleEmitter emitter)
     {
         return Node { Name = name, Local = Transform2D.Identity(), Tint = Color.White(), Visual = ParticlesVisual { Emitter = emitter } };
+    }
+
+    /// A node that shows a first-person 3D view of `width` x `height` pixels, its top left corner at its position (see
+    /// [View3DVisual]); [Scene.SetView3D] tells it what to show.
+    static Node View3D(string name, int width, int height)
+    {
+        return Node { Name = name, Local = Transform2D.Identity(), Tint = Color.White(), Visual = View3DVisual.Create(width, height) };
     }
 
     /// This node, placed at `x`, `y` relative to its parent.

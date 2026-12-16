@@ -34,6 +34,15 @@ struct Scene
         return Scene { Camera = Camera2D.Create(), Background = Color.Black(), _nodes = nodes, _root = root, _tweens = SlotMap<Tween>.Create() };
     }
 
+    /// An empty scene with a transparent background, drawn over what is already on the screen: a HUD over a 3D view
+    /// that [Raycaster.Render] drew into `renderer.Screen`. Its camera puts the world's pixels on the screen's.
+    static Scene Overlay()
+    {
+        var scene = Create();
+        scene.Background = Color.Transparent();
+        return scene;
+    }
+
     /// The root: the node that all others hang from. It cannot be removed.
     Handle<Node> Root()
     {
@@ -369,6 +378,25 @@ struct Scene
         _nodes[node] = n;
     }
 
+    /// Tells the 3D view of `node` (see [View3DVisual]) what to show the next time the scene is drawn: `map` seen by
+    /// `camera`, with `billboards`. Other visuals stay as they are.
+    void SetView3D(Handle<Node> node, const ref GridMap map, Camera3D camera, ReadOnlySlice<Billboard> billboards)
+    {
+        var n = _nodes[node];
+        switch (n.Visual)
+        {
+            case View3DVisual view:
+                view.Map = map;
+                view.Camera = camera;
+                view.Billboards = billboards.ToArray();
+                n.Visual = view;
+                break;
+            default:
+                return;
+        }
+        _nodes[node] = n;
+    }
+
     /// Changes the text of a label (a text in a bitmap font or in an image font; other visuals stay as they are).
     void SetText(Handle<Node> node, string text)
     {
@@ -381,6 +409,8 @@ struct Scene
                 break;
             case ImageTextVisual label:
                 label.Text = text;
+                if (label.Anchor.X != 0.0 || label.Anchor.Y != 0.0)
+                    label.Align();
                 n.Visual = label;
                 break;
             default:

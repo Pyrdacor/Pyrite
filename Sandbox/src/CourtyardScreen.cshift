@@ -56,7 +56,6 @@ struct CourtyardScreen : IScreen<Screen>
 
     Art Art;
     GridMap Map;
-    Raycaster Raycaster;
     Vector2 Position;
     double Feet;
     double RiseSpeed;
@@ -73,12 +72,10 @@ struct CourtyardScreen : IScreen<Screen>
     DirectionalSprite DuckViews;
     Random Dice;
     List<Vector2> Obstacles;
-    uint32[] MapColors;
     int DoorAhead;
     int LiftAhead;
     int HallDoor;
-    string Message;
-    double MessageTime;
+    CourtyardHud Hud;
     Point LastMouse;
 
     /// The courtyard of `rows` (assets/courtyard.txt) with the textures of `textures` and the sky `sky`.
@@ -199,15 +196,10 @@ struct CourtyardScreen : IScreen<Screen>
                 }
             }
         }
-        // the colors of the minimap: each texture's average color
-        var colors = new uint32[map.Textures.Count()];
-        for (var i = 0; i < colors.Length; i += 1)
-            colors[i] = _Average(map.Textures[i]);
         var screen = CourtyardScreen
         {
             Art = art,
             Map = map,
-            Raycaster = Raycaster.Create(),
             Position = start,
             Angle = -Math.PI / 2.0,   // north, towards the pool and the platform
             Gems = gems,
@@ -216,11 +208,10 @@ struct CourtyardScreen : IScreen<Screen>
             DuckViews = DirectionalSprite.Create(art.Duck, 8, true),
             Dice = Random.Create(),
             Obstacles = obstacles,
-            MapColors = colors,
+            Hud = CourtyardHud.Create(art, map, gems.Count()),
             DoorAhead = -1,
             LiftAhead = -1,
             HallDoor = map.DoorAt(12, 12),
-            Message = "",
         };
         screen.Feet = map.FloorUnder(start, Radius);
         screen.ViewZ = screen.Feet + Eye;
@@ -263,7 +254,7 @@ struct CourtyardScreen : IScreen<Screen>
         _Collect(frame.Audio);
         _Ducks(frame.Audio, dt);
         _Machines(actions, frame.Audio, dt);
-        MessageTime = Math.Max(0.0, MessageTime - dt);
+        Hud.Update(dt);
     }
 
     void Draw(ref Renderer2D renderer)
@@ -290,8 +281,12 @@ struct CourtyardScreen : IScreen<Screen>
             double hover = 0.12 + 0.05 * Math.Sin(Time * 2.0 + (double)i);
             billboards.Add(Billboard.Animated(Art.Crystal, turning, Time + (double)i / 8.0, gem.Position, gem.Floor + hover, 0.22, 0.33));
         }
-        Raycaster.Render(renderer.Screen, Map, camera, billboards.ToArray());
-        _Hud(ref renderer);
+        // the 3D view is a node of the HUD's scene, at its bottom
+        Hud.Show3D(Map, camera, billboards.ToArray());
+        Hud.SetPrompt(_Prompt());
+        Hud.SetFps(DeltaTime);
+        Hud.DrawMinimap(Map, Gems.ToArray(), Ducks.ToArray(), Position, Angle);
+        renderer.Draw(Hud.Scene);
     }
 
     // ---- the player ----
@@ -364,7 +359,10 @@ struct CourtyardScreen : IScreen<Screen>
         if (Feet <= floor)
         {
             if (RiseSpeed < -3.0)
+            {
                 audio.Play(Art.Sounds.Land, Math.Min(-RiseSpeed / 6.0, 1.0), 0.0);
+                Hud.Shake(Math.Min(-RiseSpeed, 8.0));
+            }
             Feet = floor;
             RiseSpeed = 0.0;
         }
@@ -381,6 +379,7 @@ struct CourtyardScreen : IScreen<Screen>
             Gems[i] = gem;
             Found += 1;
             audio.Play(Voice.Of(Art.Sounds.Coin).Pitched(1.0 + 0.08 * (double)Found));
+            Hud.Found(Found, Gems.Count());
             if (Found >= HallCrystals && HallDoor >= 0 && Map.Doors[HallDoor].Locked)
             {
                 Map.SetLocked(HallDoor, false);
@@ -543,94 +542,29 @@ struct CourtyardScreen : IScreen<Screen>
 
     void _Say(string message)
     {
-        Message = message;
-        MessageTime = 2.5;
+        Hud.Say(message);
     }
 
     // ---- the HUD ----
 
-    void _Hud(ref Renderer2D renderer)
+    // what the key for using does now: the door or the lift ahead
+    string _Prompt()
     {
-        var font = Font.Tiny5x7();
-        string found = Found == Gems.Count() ? "All crystals!" : $"Crystals {Found}/{Gems.Count()}";
-        renderer.DrawText(Art.Font, 4, 4, found, Color.White());
-        int fps = DeltaTime > 0.0 ? (int)Math.Round(1.0 / DeltaTime) : 0;
-        renderer.Canvas.Text(font, 4, 16, $"FPS {fps}", Color.White());
         var keys = Art.Controls;
         if (DoorAhead >= 0)
         {
             var door = Map.Doors[DoorAhead];
-            string what = door.Locked ? "LOCKED" : (door.State == DoorState.Open || door.State == DoorState.Opening ? "CLOSE" : "OPEN");
-            string prompt = door.Locked ? what : $"{KeyName(keys, Action.Use)}: {what}";
-            renderer.Canvas.Text(font, (Width - font.Measure(prompt)) / 2, Height / 2 + 24, prompt, Color.White());
+            if (door.Locked)
+                return "LOCKED";
+            string what = door.State == DoorState.Open || door.State == DoorState.Opening ? "CLOSE" : "OPEN";
+            return $"{KeyName(keys, Action.Use)}: {what}";
         }
-        else if (LiftAhead >= 0)
+        if (LiftAhead >= 0)
         {
             var lift = Map.Lifts[LiftAhead];
             bool up = lift.State == LiftState.Bottom || lift.State == LiftState.Lowering;
-            string prompt = $"{KeyName(keys, Action.Use)}: LIFT {(up ? "UP" : "DOWN")}";
-            renderer.Canvas.Text(font, (Width - font.Measure(prompt)) / 2, Height / 2 + 24, prompt, Color.White());
+            return $"{KeyName(keys, Action.Use)}: LIFT {(up ? "UP" : "DOWN")}";
         }
-        if (MessageTime > 0.0)
-        {
-            int width = Art.Font.Measure(Message);
-            renderer.DrawText(Art.Font, (Width - width) / 2, 36, Message, Color.White());
-        }
-        _Minimap(ref renderer);
-        renderer.Canvas.FillRect(Rect.Create(0, Height - 21, Width, 21), Color.Black().WithAlpha(140));
-        var gray = Color.FromRgb(0xC8D3E0u);
-        string walk = $"{KeyName(keys, Action.Up)} {KeyName(keys, Action.Down)}: WALK  {KeyName(keys, Action.Left)} {KeyName(keys, Action.Right)}: TURN  {KeyName(keys, Action.StrafeLeft)} {KeyName(keys, Action.StrafeRight)}: ASIDE";
-        string more = $"{KeyName(keys, Action.Leap)}: JUMP  {KeyName(keys, Action.Use)}: USE  {KeyName(keys, Action.Look)}: LOOK  {KeyName(keys, Action.Back)}: TITLE";
-        renderer.Canvas.Text(font, 4, Height - 19, walk, gray);
-        renderer.Canvas.Text(font, 4, Height - 10, more, gray);
-    }
-
-    // the map from above in the top right corner: 2 pixels a cell, in the colors of the floors and walls
-    void _Minimap(ref Renderer2D renderer)
-    {
-        int size = 2;
-        int left = Width - Map.Width * size - 4;
-        int top = 4;
-        var canvas = renderer.Canvas;
-        for (var y = 0; y < Map.Height; y += 1)
-        {
-            for (var x = 0; x < Map.Width; x += 1)
-            {
-                var cell = Map.Get(x, y);
-                int texture = cell.IsClosed() ? cell.WallTexture : cell.FloorTexture;
-                var color = texture >= 0 && texture < MapColors.Length ? Color.FromArgb(MapColors[texture]) : Color.Black();
-                if (cell.IsClosed())
-                    color = color.Lerp(Color.Black(), 0.5);
-                else
-                    color = color.Lerp(Color.White(), Math.Clamp(cell.Floor * 0.5, 0.0, 0.5));
-                canvas.FillRect(Rect.Create(left + x * size, top + y * size, size, size), color.WithAlpha(210));
-            }
-        }
-        foreach (var duck in Ducks)
-            canvas.FillRect(Rect.Create(left + (int)(duck.Position.X * (double)size), top + (int)(duck.Position.Y * (double)size), 1, 1), Color.White());
-        foreach (var gem in Gems)
-        {
-            if (!gem.Found)
-                canvas.FillRect(Rect.Create(left + (int)(gem.Position.X * (double)size) - 1, top + (int)(gem.Position.Y * (double)size) - 1, 2, 2), Color.FromRgb(0x7FE8FFu));
-        }
-        double px = (double)left + Position.X * (double)size;
-        double py = (double)top + Position.Y * (double)size;
-        canvas.Line(px, py, px + Math.Cos(Angle) * 5.0, py + Math.Sin(Angle) * 5.0, 1.0, Color.FromRgb(0xFFE066u));
-        canvas.FillRect(Rect.Create((int)px - 1, (int)py - 1, 3, 3), Color.FromRgb(0xFF5A3Cu));
-    }
-
-    static uint32 _Average(const ref Image image)
-    {
-        int64 r = 0;
-        int64 g = 0;
-        int64 b = 0;
-        foreach (var p in image.Pixels)
-        {
-            r += (int64)((p >> 16) & 0xFFu);
-            g += (int64)((p >> 8) & 0xFFu);
-            b += (int64)(p & 0xFFu);
-        }
-        int64 n = Math.Max((int64)image.Pixels.Length, 1);
-        return Color.FromRgb((int)(r / n), (int)(g / n), (int)(b / n)).ToArgb();
+        return "";
     }
 }

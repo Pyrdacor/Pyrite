@@ -68,7 +68,7 @@ renderer.DrawText(font, 4, 4, $"Coins {collected}/{total}", Color.White());
 // a title three times as large that sways
 var title = scene.Add(Node.CenteredLabel("title", "PYRITE", font, Color.White()).At(160.0, 82.0).Scaled(3.0));
 scene.SetRotation(title, 0.06 * Math.Sin(frame.Time * 1.5));
-scene.SetText(title, "PAUSED");
+scene.SetText(title, "PAUSED");   // still centered
 ```
 
 `font.Measure(text)` and `font.MeasureSize(text)` give the size in pixels (text can have several lines).

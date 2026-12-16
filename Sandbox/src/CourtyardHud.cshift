@@ -1,0 +1,197 @@
+/// What the courtyard shows: a 2D scene with the 3D view as its lowest node and the HUD over it. Because the view is
+/// a node, the HUD's tweens move and tint it too: it fades in from black, shakes after a hard landing, and flashes when
+/// a crystal is found.
+struct CourtyardHud
+{
+    Scene Scene;
+    /// The 3D view, the size of the screen.
+    Handle<Node> View;
+    /// The crystal counter (an icon and a number), which pops when a crystal is found.
+    Handle<Node> Counter;
+    Handle<Node> Count;
+    Handle<Node> Fps;
+    /// A message in the middle, which fades away.
+    Handle<Node> Message;
+    /// What the key for using does now (a door, a lift).
+    Handle<Node> Prompt;
+    /// A light over the whole screen for a moment.
+    Handle<Node> Flash;
+    /// The map from above, drawn into its picture each frame.
+    Image MinimapPicture;
+    Canvas MinimapCanvas;
+    uint32[] MapColors;
+    string ShownPrompt;
+
+    static CourtyardHud Create(Art art, const ref GridMap map, int crystals)
+    {
+        var scene = Scene.Create();
+        // black behind the view: when it shakes, its edge shows black, not the last frame
+        scene.Background = Color.Black();
+        var view = scene.Add(Node.View3D("view", Width, Height));
+        var font = Font.Tiny5x7();
+
+        // the counter turns around its middle when it pops: its children lie around its origin
+        var counter = scene.Add(Node.Group("counter").At(22.0, 10.0));
+        var turning = SpriteAnimation.Looping("turn", SpriteAnimation.Range(0, 4), 8.0);
+        scene.Add(counter, Node.Animated("crystal", art.Crystal, turning).At(-13.0, 0.0).Scaled(0.6));   // centered
+        var count = scene.Add(counter, Node.Label("count", $"0/{crystals}", art.Font, Color.White()).At(-6.0, -5.0));
+        var fps = scene.Add(Node.Label("fps", "", font, Color.White()).At(4.0, 22.0));
+
+        // the minimap: 2 pixels a cell in the top right corner (a sprite is centered on its node)
+        var picture = Image.Create(map.Width * 2, map.Height * 2);
+        var corner = Vector2.Create((double)(Width - picture.Width - 4), 4.0);
+        var minimap = scene.Add(Node.Sprite("minimap", picture).At(corner.X + (double)picture.Width / 2.0, corner.Y + (double)picture.Height / 2.0));
+        scene.SetOpacity(minimap, 0.82);
+
+        var message = scene.Add(Node.CenteredLabel("message", "", art.Font, Color.White()).At((double)Width / 2.0, 40.0));
+        scene.SetOpacity(message, 0.0);
+        var prompt = scene.Add(Node.Label("prompt", "", font, Color.White()).At(0.0, (double)(Height / 2 + 24)));
+
+        // the bar with the keys at the bottom, made from the bindings
+        var keys = art.Controls;
+        var gray = Color.FromRgb(0xC8D3E0u);
+        // (rectangles are centered on their nodes)
+        var bar = scene.Add(Node.Group("keys").At(0.0, (double)(Height - 21)));
+        scene.Add(bar, Node.Rectangle("shade", (double)Width, 21.0, Color.Black().WithAlpha(140)).At((double)Width / 2.0, 10.5));
+        string walk = $"{KeyName(keys, Action.Up)} {KeyName(keys, Action.Down)}: WALK  {KeyName(keys, Action.Left)} {KeyName(keys, Action.Right)}: TURN  {KeyName(keys, Action.StrafeLeft)} {KeyName(keys, Action.StrafeRight)}: ASIDE";
+        string more = $"{KeyName(keys, Action.Leap)}: JUMP  {KeyName(keys, Action.Use)}: USE  {KeyName(keys, Action.Look)}: LOOK  {KeyName(keys, Action.Back)}: TITLE";
+        scene.Add(bar, Node.Label("walk", walk, font, gray).At(4.0, 2.0));
+        scene.Add(bar, Node.Label("more", more, font, gray).At(4.0, 11.0));
+
+        // a light over everything, and a curtain that opens when the courtyard begins
+        var middle = Vector2.Create((double)Width / 2.0, (double)Height / 2.0);
+        var flash = scene.Add(Node.Rectangle("flash", (double)Width, (double)Height, Color.FromRgb(0xC8F4FFu)).At(middle.X, middle.Y));
+        scene.SetOpacity(flash, 0.0);
+        var curtain = scene.Add(Node.Rectangle("curtain", (double)Width, (double)Height, Color.Black()).At(middle.X, middle.Y));
+        scene.Start(Tween.FadeTo(curtain, 0.0, 0.7).Eased(Ease.InQuad).ThenRemove());
+
+        // the colors of the minimap: each texture's average color
+        var colors = new uint32[map.Textures.Count()];
+        for (var i = 0; i < colors.Length; i += 1)
+            colors[i] = _Average(map.Textures[i]);
+        return CourtyardHud
+        {
+            Scene = scene,
+            View = view,
+            Counter = counter,
+            Count = count,
+            Fps = fps,
+            Message = message,
+            Prompt = prompt,
+            Flash = flash,
+            MinimapPicture = picture,
+            MinimapCanvas = Canvas.Create(picture),
+            MapColors = colors,
+            ShownPrompt = "",
+        };
+    }
+
+    /// Plays the tweens and the turning crystal.
+    void Update(double seconds)
+    {
+        Scene.Update(seconds);
+    }
+
+    /// Shows `text` in the middle: it fades in, stays and fades away.
+    void Say(string text)
+    {
+        Scene.SetText(Message, text);
+        Scene.StopTweens(Message);
+        Scene.Start(Tween.FadeTo(Message, 1.0, 0.15).Then(Tween.FadeTo(Message, 0.0, 0.6).Delayed(2.2)));
+    }
+
+    /// Whether a message is shown.
+    bool IsSaying()
+    {
+        return Scene.Opacity(Message) > 0.0;
+    }
+
+    /// The counter shows `found` of `total` crystals, and pops with a flash of light.
+    void Found(int found, int total)
+    {
+        Scene.SetText(Count, found == total ? "All crystals!" : $"{found}/{total}");
+        Scene.StopTweens(Counter);
+        Scene.Start(Tween.ScaleTo(Counter, 1.0, 0.45).From(1.7).Eased(Ease.OutBack));
+        Scene.StopTweens(Flash);
+        Scene.Start(Tween.FadeTo(Flash, 0.0, 0.35).From(0.35).Eased(Ease.OutQuad));
+    }
+
+    /// Shakes the view up and down, `strength` pixels at first.
+    void Shake(double strength)
+    {
+        Scene.StopTweens(View);
+        Scene.Start(Tween.MoveTo(View, Vector2.Create(0.0, 0.0), 0.35).From(Vector2.Create(0.0, strength)).Eased(Ease.OutElastic));
+    }
+
+    /// Shows `text` (empty: nothing) as what the key for using does, under the middle of the screen.
+    void SetPrompt(string text)
+    {
+        if (text == ShownPrompt)
+            return;
+        ShownPrompt = text;
+        Scene.SetText(Prompt, text);
+        Scene.SetPosition(Prompt, (double)((Width - Font.Tiny5x7().Measure(text)) / 2), (double)(Height / 2 + 24));
+    }
+
+    /// Shows the frames per second of a frame of `deltaTime` seconds.
+    void SetFps(double deltaTime)
+    {
+        int fps = deltaTime > 0.0 ? (int)Math.Round(1.0 / deltaTime) : 0;
+        Scene.SetText(Fps, $"FPS {fps}");
+    }
+
+    /// The 3D view shows `map` through `camera`, with `billboards`.
+    void Show3D(const ref GridMap map, Camera3D camera, ReadOnlySlice<Billboard> billboards)
+    {
+        Scene.SetView3D(View, map, camera, billboards);
+    }
+
+    /// Draws the map from above into the minimap: the colors of the floors and walls, the crystals still to find,
+    /// the ducks, and the player at `position` looking at `angle`.
+    void DrawMinimap(const ref GridMap map, ReadOnlySlice<Gem> gems, ReadOnlySlice<Duck> ducks, Vector2 position, double angle)
+    {
+        int size = 2;
+        var canvas = MinimapCanvas;
+        canvas.Clear(Color.Transparent());
+        for (var y = 0; y < map.Height; y += 1)
+        {
+            for (var x = 0; x < map.Width; x += 1)
+            {
+                var cell = map.Get(x, y);
+                int texture = cell.IsClosed() ? cell.WallTexture : cell.FloorTexture;
+                var color = texture >= 0 && texture < MapColors.Length ? Color.FromArgb(MapColors[texture]) : Color.Black();
+                if (cell.IsClosed())
+                    color = color.Lerp(Color.Black(), 0.5);
+                else
+                    color = color.Lerp(Color.White(), Math.Clamp(cell.Floor * 0.5, 0.0, 0.5));
+                canvas.FillRect(Rect.Create(x * size, y * size, size, size), color);
+            }
+        }
+        foreach (var duck in ducks)
+            canvas.FillRect(Rect.Create((int)(duck.Position.X * (double)size), (int)(duck.Position.Y * (double)size), 1, 1), Color.White());
+        foreach (var gem in gems)
+        {
+            if (!gem.Found)
+                canvas.FillRect(Rect.Create((int)(gem.Position.X * (double)size) - 1, (int)(gem.Position.Y * (double)size) - 1, 2, 2), Color.FromRgb(0x7FE8FFu));
+        }
+        double px = position.X * (double)size;
+        double py = position.Y * (double)size;
+        canvas.Line(px, py, px + Math.Cos(angle) * 5.0, py + Math.Sin(angle) * 5.0, 1.0, Color.FromRgb(0xFFE066u));
+        canvas.FillRect(Rect.Create((int)px - 1, (int)py - 1, 3, 3), Color.FromRgb(0xFF5A3Cu));
+    }
+
+    static uint32 _Average(const ref Image image)
+    {
+        int64 r = 0;
+        int64 g = 0;
+        int64 b = 0;
+        foreach (var p in image.Pixels)
+        {
+            r += (int64)((p >> 16) & 0xFFu);
+            g += (int64)((p >> 8) & 0xFFu);
+            b += (int64)(p & 0xFFu);
+        }
+        int64 n = Math.Max((int64)image.Pixels.Length, 1);
+        return Color.FromRgb((int)(r / n), (int)(g / n), (int)(b / n)).ToArgb();
+    }
+}

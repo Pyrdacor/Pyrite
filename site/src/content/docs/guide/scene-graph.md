@@ -44,12 +44,15 @@ A node's `Visual` is one of:
 | [`RectVisual`](../../reference/scene/rectvisual/) | `Node.Rectangle(name, width, height, color)` |
 | [`CircleVisual`](../../reference/scene/circlevisual/) | `Node.Circle(name, radius, color)` |
 | [`TextVisual`](../../reference/scene/textvisual/) | `Node.Label(name, text, font, color)` with a bitmap `Font` |
-| [`ImageTextVisual`](../../reference/scene/imagetextvisual/) | `Node.Label` / `Node.CenteredLabel` with an [`ImageFont`](../assets-and-fonts/) |
+| [`ImageTextVisual`](../../reference/scene/imagetextvisual/) | `Node.Label` / `Node.CenteredLabel` / `Node.AnchoredLabel` with an [`ImageFont`](../assets-and-fonts/) |
 | [`TileMapVisual`](../../reference/scene/tilemapvisual/) | `Node.Tiles(name, map)` — see [Tile maps](../tile-maps/) |
 | [`ParticlesVisual`](../../reference/particles/particlesvisual/) | `Node.Particles(name, emitter)` — see [Particles](../particles/) |
+| [`View3DVisual`](../../reference/scene/view3dvisual/) | `Node.View3D(name, width, height)` — a first-person view, see [3D with the raycaster](../raycasting/#the-3d-view-in-a-scene) |
 
 Sprites, rectangles and centered labels are centered on the node's position; their `Origin` says which of their
-points lies there (and is the point they turn around). To turn a turret around its foot:
+points lies there (and is the point they turn around). A centered or anchored label keeps its alignment when
+`SetText` changes its text: its `Anchor` is the share of its size that lies at the node, (1, 0) for a number at the
+right edge of the screen. To turn a turret around its foot:
 
 ```cshift
 if (scene.Get(turret).Visual is RectVisual rect)

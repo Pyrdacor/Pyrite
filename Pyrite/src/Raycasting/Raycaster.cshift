@@ -185,6 +185,16 @@ struct Raycaster
         return Raycaster { MaxDistance = 40.0, SideShade = 0.8, _depth = new double[0] };
     }
 
+    /// A raycaster that looks 40 cells far, its buffers made for pictures of `width` x `height` pixels: its copies
+    /// share them (a [View3DVisual] draws with a copy). Pictures of other sizes get buffers of their own.
+    static Raycaster Create(int width, int height)
+    {
+        var raycaster = Create();
+        raycaster._depth = new double[Math.Max(width, 0) * Math.Max(height, 0)];
+        raycaster._width = Math.Max(width, 0);
+        return raycaster;
+    }
+
     /// The distance of what was drawn at the pixel (`x`, `y`) in the last [Raycaster.Render] (in cells, along the
     /// view); more than [Raycaster.MaxDistance] for the sky.
     double DepthAt(int x, int y)

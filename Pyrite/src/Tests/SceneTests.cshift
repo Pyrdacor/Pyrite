@@ -130,3 +130,44 @@ test "a hidden parent hides its children"
     scene.SetVisible(a, true);
     Assert.True(scene.IsVisible(b));
 }
+
+test "a centered or anchored label stays aligned when its text changes"
+{
+    var font = ImageFont.Create(Image.Create(8, 5, Color.White()), 4, 5, "AB", false);
+    var scene = Scene.Create();
+    var centered = scene.Add(Node.CenteredLabel("c", "A", font, Color.White()));
+    var right = scene.Add(Node.AnchoredLabel("r", "A", font, Color.White(), Vector2.Create(1.0, 0.0)));
+    var plain = scene.Add(Node.Label("p", "A", font, Color.White()));
+    foreach (var node in new Handle<Node>[] { centered, right, plain })
+        scene.SetText(node, "ABAB");
+    var size = font.MeasureSize("ABAB");
+    switch (scene.Get(centered).Visual)
+    {
+        case ImageTextVisual label:
+            Assert.Equal((double)size.Width / 2.0, label.Origin.X);
+            Assert.Equal((double)size.Height / 2.0, label.Origin.Y);
+            break;
+        default:
+            Assert.Fail("a label");
+            break;
+    }
+    switch (scene.Get(right).Visual)
+    {
+        case ImageTextVisual label:
+            Assert.Equal((double)size.Width, label.Origin.X);
+            Assert.Equal(0.0, label.Origin.Y);
+            break;
+        default:
+            Assert.Fail("a label");
+            break;
+    }
+    switch (scene.Get(plain).Visual)
+    {
+        case ImageTextVisual label:
+            Assert.Equal(0.0, label.Origin.X);
+            break;
+        default:
+            Assert.Fail("a label");
+            break;
+    }
+}

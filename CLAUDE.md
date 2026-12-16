@@ -71,6 +71,10 @@ generated from the `///` comments (`cshiftc doc` rejects `@error` with free text
   Directional billboards: `DirectionalSprite` (sheet column = side clockwise from the front, row = frame; `mirrored`
   keeps front..back only); the renderer picks the side from the camera position (`Billboard.Seen`). The Sandbox's
   `duck.png` is rendered from an ellipsoid model by the scratch program, and `quack.wav` made with `Synth`.
+  The 3D view can be a scene node (`Node.View3D`, `View3DVisual` with its own picture and `Raycaster.Create(w, h)`,
+  whose buffers its copies share, since the renderer only has a const node); `Scene.SetView3D` each frame. The
+  courtyard draws everything through `CourtyardHud` (view node + HUD, tweens for effects). Sprites, animated sprites
+  and rectangles are centered on their node; `ImageTextVisual.Anchor` keeps labels aligned after `SetText`.
   The renderer narrows the open rows of each column (floor spans set the bottom, ceiling spans and lintels the top;
   open-sky ceilings do not, so tall things show above low walls) and keeps a depth per pixel for billboards. The fog
   takes the cell's light. Pillars that should rise above the walls are raised floors (`Open(1.8, 2.0, ...)`), not
@@ -78,7 +82,3 @@ generated from the `///` comments (`cshiftc doc` rejects `@error` with free text
   `Art.Load` (screens' `Create` cannot `try`); its textures, sky and billboards are PNGs made once by a scratch program.
 - Checking what a window program draws without a screen: render screens into `Renderer2D.Screen` from a small
   program and `Image.Save` them as PNG (a scratch project can list single source files of the Sandbox).
-
-## Plans
-
-- 3D next steps: a 2D scene as HUD over the 3D view.

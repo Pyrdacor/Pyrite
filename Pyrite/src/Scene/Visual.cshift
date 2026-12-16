@@ -1,7 +1,7 @@
 namespace Pyrite;
 
 /// What a node shows: one of the visuals below, or nothing (the zero value: a node that only groups its children).
-union Visual { SpriteVisual, AnimatedSpriteVisual, RectVisual, CircleVisual, TextVisual, ImageTextVisual, TileMapVisual, ParticlesVisual }
+union Visual { SpriteVisual, AnimatedSpriteVisual, RectVisual, CircleVisual, TextVisual, ImageTextVisual, TileMapVisual, ParticlesVisual, View3DVisual }
 
 /// A part of an image, turned, scaled and mirrored with its node.
 struct SpriteVisual
@@ -84,6 +84,9 @@ struct ImageTextVisual
     Color Color;
     /// The point of the text, from its top left corner, that lies at the node's position (and that it turns around).
     Vector2 Origin;
+    /// Where `Origin` lies as a share of the text's size: (0.5, 0.5) for a centered text, (1, 0) for one that ends at
+    /// the node. When it is not (0, 0), [Scene.SetText] moves `Origin` with it, so a new text stays aligned.
+    Vector2 Anchor;
 
     /// `text` in `font`, its top left corner at the node.
     static ImageTextVisual Create(string text, ImageFont font, Color color)
@@ -91,11 +94,62 @@ struct ImageTextVisual
         return ImageTextVisual { Text = text, Font = font, Color = color };
     }
 
-    /// `text` in `font`, centered on the node.
+    /// `text` in `font`, centered on the node (also after [Scene.SetText]).
     static ImageTextVisual Centered(string text, ImageFont font, Color color)
     {
-        var size = font.MeasureSize(text);
-        return ImageTextVisual { Text = text, Font = font, Color = color, Origin = Vector2.Create((double)size.Width / 2.0, (double)size.Height / 2.0) };
+        return Anchored(text, font, color, Vector2.Create(0.5, 0.5));
+    }
+
+    /// `text` in `font`, the point `anchor` of it at the node, as a share of its size: (1, 0) puts its top right
+    /// corner there (a number at the right edge of the screen), (0.5, 1) the middle of its bottom.
+    static ImageTextVisual Anchored(string text, ImageFont font, Color color, Vector2 anchor)
+    {
+        var label = ImageTextVisual { Text = text, Font = font, Color = color, Anchor = anchor };
+        label.Align();
+        return label;
+    }
+
+    /// Moves `Origin` to `Anchor` on the size of the text.
+    void Align()
+    {
+        var size = Font.MeasureSize(Text);
+        Origin = Vector2.Create(Anchor.X * (double)size.Width, Anchor.Y * (double)size.Height);
+    }
+}
+
+/// A first-person 3D view of a [GridMap] as a part of a 2D scene. The [Raycaster] draws it into its own picture, which
+/// the scene then shows like a sprite, its top left corner at the node's position. So it moves, scales, turns and
+/// takes the tint of its node: a view in the frame of the screen, a small view shown twice as large, a red flash when
+/// the player is hit, a shaking screen, a fade to black. The game sets what it shows each frame with
+/// [Scene.SetView3D]; until then it shows nothing.
+struct View3DVisual
+{
+    /// The picture it draws into; its size is the size of the view in pixels.
+    Image Picture;
+    /// What draws it.
+    Raycaster Raycaster;
+    /// The map it shows.
+    GridMap Map;
+    /// Where it is seen from.
+    Camera3D Camera;
+    /// The things in it.
+    Billboard[] Billboards;
+
+    /// A view of `width` x `height` pixels that shows nothing yet.
+    static View3DVisual Create(int width, int height)
+    {
+        return View3DVisual
+        {
+            Picture = Image.Create(Math.Max(width, 1), Math.Max(height, 1)),
+            Raycaster = Raycaster.Create(width, height),
+            Billboards = new Billboard[0],
+        };
+    }
+
+    /// Whether it has a map to show.
+    bool HasMap()
+    {
+        return Map.Width > 0 && Map.Height > 0;
     }
 }
 

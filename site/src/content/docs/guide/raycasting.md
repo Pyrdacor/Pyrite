@@ -67,6 +67,43 @@ void Draw(ref Renderer2D renderer)
 }
 ```
 
+That is all a HUD of text and bars needs. For one that moves, fades and pops with
+[tweens](../tweens-and-timers/), draw a scene after the view: [`Scene.Overlay()`](../../reference/scene/scene/) has a
+transparent background, so it leaves the 3D picture as it is, and its camera puts positions on the screen's pixels.
+
+```cshift
+raycaster.Render(renderer.Screen, Map, camera, billboards);
+renderer.Draw(Hud);   // Hud = Scene.Overlay(), with labels, sprites and rectangles
+```
+
+### The 3D view in a scene
+
+The 3D view can also be a node of a 2D scene: [`Node.View3D(name, width, height)`](../../reference/scene/view3dvisual/)
+draws it into a picture of its own size, which the scene shows like a sprite (its top left corner at the node).
+So it moves, scales, turns and takes its node's tint, and tweens work on it:
+
+```cshift
+var hud = Scene.Create();
+// a view of 128 x 72 pixels, shown twice as large in a frame of 320 x 180 (sprites are centered on their node)
+var frame = hud.Add(Node.Sprite("frame", art.Frame).At(160.0, 90.0));
+var view = hud.Add(Node.View3D("view", 128, 72).At(32.0, 12.0).Scaled(2.0));
+hud.Add(Node.Label("health", "100", art.Font, Color.White()).At(8.0, 4.0));
+
+void Draw(ref Renderer2D renderer)
+{
+    hud.SetView3D(view, Map, camera, billboards);   // what it shows, each frame
+    renderer.Draw(hud);
+}
+
+// the player is hit: red for a moment; a hard landing: the view shakes
+hud.Start(Tween.TintTo(view, Color.White(), 0.4).From(Color.FromRgb(255, 90, 90)));
+hud.Start(Tween.MoveTo(view, Vector2.Create(0.0, 0.0), 0.35).From(Vector2.Create(0.0, 6.0)).Eased(Ease.OutElastic));
+```
+
+A smaller view is drawn faster (at half the size it has a quarter of the pixels) and looks more like the games of that
+time. A view in a frame, as in a role-playing game, leaves the rest of the screen to the 2D scene. Until
+`SetView3D` gives it a map, it shows nothing. It draws with its own `Raycaster`.
+
 `Angle` is in radians: 0 looks east, π/2 south, and growing turns right. `FieldOfView` is 66 degrees. `Pitch` moves
 the horizon by a share of the picture, so the walls stay upright, as in the games of that time.
 `camera.Project(point, z, width, height)` tells where a point of the world appears in the picture: for names over

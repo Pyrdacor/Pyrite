@@ -334,6 +334,7 @@ struct Renderer2D
             case ImageTextVisual i: return true;
             case TileMapVisual m: return true;
             case ParticlesVisual p: return true;
+            case View3DVisual v: return true;
         }
         return false;
     }
@@ -367,6 +368,15 @@ struct Renderer2D
                 break;
             case TileMapVisual tiles:
                 DrawTileMap(tiles.Map, matrix, tintColor);
+                break;
+            case View3DVisual view:
+                // the raycaster draws into the view's picture (a copy of it shares the picture and its buffers)
+                if (view.HasMap())
+                {
+                    var raycaster = view.Raycaster;
+                    raycaster.Render(view.Picture, view.Map, view.Camera, view.Billboards);
+                    DrawImage(view.Picture, view.Picture.Bounds(), matrix, Flip.None, tintColor);
+                }
                 break;
             case ParticlesVisual particles:
                 // particles in the world are drawn through the camera alone, the others with their node

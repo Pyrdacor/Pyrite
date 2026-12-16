@@ -397,3 +397,42 @@ test "the raycaster draws the side of a directional billboard that faces the cam
     Assert.Equal(_Rgb(0, 255, 255), picture.GetArgb(29, 24));
     Assert.Equal(_Rgb(255, 0, 255), picture.GetArgb(35, 24));
 }
+
+test "a 3D view is a node of a 2D scene: placed, scaled and tinted like a sprite"
+{
+    var map = _Corridor("#....#");
+    var renderer = Renderer2D.Create(160, 120);
+    var scene = Scene.Create();
+    scene.Background = Color.Black();
+    // a view of 64 x 48 pixels shown twice as large, 10 pixels from the left and the top
+    var view = scene.Add(Node.View3D("view", 64, 48).At(10.0, 10.0).Scaled(2.0));
+    // nothing to show yet: only the background
+    renderer.Draw(scene);
+    Assert.Equal(_Rgb(0, 0, 0), renderer.Screen.GetArgb(74, 58));
+    var camera = Camera3D.Create(Vector2.Create(1.5, 1.5), 0.5, 0.0);
+    var white = Image.Create(4, 4, Color.White());
+    Billboard[] things = [Billboard.Create(white, Vector2.Create(3.5, 1.5), 0.0, 0.5, 0.8)];
+    scene.SetView3D(view, map, camera, things);
+    renderer.Draw(scene);
+    // the middle of the view (32, 24) is at 10 + 2 * 32 = 74, 10 + 2 * 24 = 58: the billboard before the wall
+    Assert.Equal(_Rgb(255, 255, 255), renderer.Screen.GetArgb(74, 58));
+    Assert.Equal(_Rgb(0, 255, 0), renderer.Screen.GetArgb(74, 10 + 2 * 46));   // the floor
+    Assert.Equal(_Rgb(0, 0, 0), renderer.Screen.GetArgb(5, 5));               // outside of the view
+    Assert.Equal(_Rgb(0, 0, 0), renderer.Screen.GetArgb(140, 58));
+    // without the billboard: the wall; tinted: darker
+    scene.SetView3D(view, map, camera, new Billboard[0]);
+    scene.SetTint(view, Color.FromRgb(128, 128, 128));
+    renderer.Draw(scene);
+    Assert.Equal(_Rgb(128, 0, 0), renderer.Screen.GetArgb(74, 58));
+}
+
+test "an overlay scene draws over what is on the screen"
+{
+    var renderer = Renderer2D.Create(32, 32);
+    renderer.Clear(Color.FromRgb(0, 0, 255));
+    var hud = Scene.Overlay();
+    hud.Add(Node.Rectangle("bar", 8.0, 4.0, Color.White()).At(2.0, 2.0));
+    renderer.Draw(hud);
+    Assert.Equal(_Rgb(255, 255, 255), renderer.Screen.GetArgb(3, 3));
+    Assert.Equal(_Rgb(0, 0, 255), renderer.Screen.GetArgb(20, 20));   // left as it was
+}

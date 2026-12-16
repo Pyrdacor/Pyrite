@@ -38,6 +38,23 @@ void Draw(ref Renderer2D renderer)
 }
 ```
 
+A HUD with more life is a scene of its own, drawn after the game's: `Scene.Overlay()` makes one with a transparent
+background, which leaves what is already on the screen. Its labels, sprites and rectangles can fade and pop with
+tweens, and its camera stays where it is, while the game's camera follows the player.
+
+```cshift
+var hud = Scene.Overlay();
+var coins = hud.Add(Node.AnchoredLabel("coins", "0", font, Color.White(), Vector2.Create(1.0, 0.0)).At(316.0, 4.0));
+
+hud.SetText(coins, $"{collected}");                                   // stays at the right edge
+hud.Start(Tween.ScaleTo(coins, 1.0, 0.3).From(1.5).Eased(Ease.OutBack));   // and pops
+
+renderer.Draw(Scene);
+renderer.Draw(hud);
+```
+
+The [3D view](../raycasting/#the-3d-view-in-a-scene) can be a node of such a scene too.
+
 ## Pictures without a window
 
 A screen draws into a `Renderer2D` whether a window shows it or not. That makes screenshots and tests easy: make a
