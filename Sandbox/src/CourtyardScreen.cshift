@@ -18,6 +18,8 @@ struct CourtyardScreen : IScreen<Screen>
     const double TurnSpeed = 2.4;     // radians a second
     const double Gravity = 9.0;
     const double LeapSpeed = 2.9;
+    const double Reach = 1.2;         // how far away a door can be opened
+    const int HallCrystals = 5;       // the hall opens when this many are found
 
     Art Art;
     GridMap Map;
@@ -36,6 +38,10 @@ struct CourtyardScreen : IScreen<Screen>
     List<Billboard> Things;
     List<Vector2> Obstacles;
     uint32[] MapColors;
+    int DoorAhead;
+    int HallDoor;
+    string Message;
+    double MessageTime;
     Point LastMouse;
 
     /// The courtyard of `rows` (assets/courtyard.txt) with the textures of `textures` and the sky `sky`.
@@ -76,12 +82,24 @@ struct CourtyardScreen : IScreen<Screen>
         map.Sky = sky;
         map.FogColor = Color.FromRgb(0xBCD4E6u);
         map.FogDistance = 22.0;
+        // the doorways ('d') have doors of texture 8 that slide up into the lintel and close after 4 seconds; the
+        // door of the hall (east of the corridor) is locked until enough crystals are found
+        for (var y = 0; y < rows.Length; y += 1)
+        {
+            for (var x = 0; x < rows[y].Length; x += 1)
+            {
+                if (rows[y][x] == 'd')
+                    map.AddDoor(x, y, map.Get(x, y).Ceiling, 1.6, 4.0, 8);
+            }
+        }
+        map.SetLocked(map.DoorAt(12, 12), true);
         return map;
     }
 
     static CourtyardScreen Create(Art art)
     {
-        var map = art.CourtyardMap;
+        // a copy: the doors start shut and locked again each time
+        var map = art.CourtyardMap.Copy();
         var rows = art.Courtyard;
         var gems = List<Gem>.Create();
         var things = List<Billboard>.Create();
@@ -130,6 +148,8 @@ struct CourtyardScreen : IScreen<Screen>
             Things = things,
             Obstacles = obstacles,
             MapColors = colors,
+            HallDoor = map.DoorAt(12, 12),
+            Message = "",
         };
         screen.Feet = map.FloorUnder(start, Radius);
         screen.ViewZ = screen.Feet + Eye;
@@ -160,6 +180,8 @@ struct CourtyardScreen : IScreen<Screen>
         double target = Feet + Eye + 0.015 * Math.Sin(Bob);
         ViewZ += (target - ViewZ) * Math.Min(1.0, dt * 18.0);
         _Collect(frame.Audio);
+        _Doors(actions, frame.Audio, dt);
+        MessageTime = Math.Max(0.0, MessageTime - dt);
     }
 
     void Draw(ref Renderer2D renderer)
@@ -269,7 +291,60 @@ struct CourtyardScreen : IScreen<Screen>
             Gems[i] = gem;
             Found += 1;
             audio.Play(Voice.Of(Art.Sounds.Coin).Pitched(1.0 + 0.08 * (double)Found));
+            if (Found >= HallCrystals && HallDoor >= 0 && Map.Doors[HallDoor].Locked)
+            {
+                Map.SetLocked(HallDoor, false);
+                _Say("The hall is open");
+            }
         }
+    }
+
+    // ---- the doors ----
+
+    void _Doors(const ref Actions<Action> actions, Mixer audio, double dt)
+    {
+        var forward = Vector2.Create(Math.Cos(Angle), Math.Sin(Angle));
+        DoorAhead = Map.FindDoor(Position, forward, Reach, Feet + 0.35);
+        if (actions.JustPressed(Action.Use) && DoorAhead >= 0)
+        {
+            if (Map.Doors[DoorAhead].Locked)
+            {
+                _Say($"Locked: find {HallCrystals} crystals");
+                audio.Play(Voice.Of(Art.Sounds.Select).Pitched(0.5));
+            }
+            else if (Map.ToggleDoor(DoorAhead))
+                _DoorSound(audio, DoorAhead, 1.0);
+        }
+        // the doors move; one that would come down on the player goes up again. The changes that the game did not
+        // ask for get their sounds here: a door that closes by itself, one that shuts
+        Vector2[] bodies = [Position];
+        foreach (var e in Map.Update(dt, bodies, Radius))
+        {
+            if (e.State == DoorState.Closing || e.State == DoorState.Opening)
+                _DoorSound(audio, e.Door, 1.0);
+            else if (e.State == DoorState.Closed)
+                _DoorSound(audio, e.Door, 0.0);
+        }
+    }
+
+    // the sound of the door `index`, heard from where it is: louder near, on its side
+    void _DoorSound(Mixer audio, int index, double moving)
+    {
+        var offset = Map.Doors[index].Center().Subtract(Position);
+        double distance = offset.Length();
+        var right = Vector2.Create(-Math.Sin(Angle), Math.Cos(Angle));
+        double pan = distance > 0.01 ? offset.Dot(right) / distance : 0.0;
+        double volume = Math.Clamp(1.2 - distance / 8.0, 0.15, 1.0);
+        if (moving > 0.0)
+            audio.Play(Art.Sounds.Door, volume, pan);
+        else
+            audio.Play(Voice.Of(Art.Sounds.Land).At(volume * 0.6).Panned(pan).Pitched(0.7));
+    }
+
+    void _Say(string message)
+    {
+        Message = message;
+        MessageTime = 2.5;
     }
 
     // ---- the HUD ----
@@ -281,12 +356,24 @@ struct CourtyardScreen : IScreen<Screen>
         renderer.DrawText(Art.Font, 4, 4, found, Color.White());
         int fps = DeltaTime > 0.0 ? (int)Math.Round(1.0 / DeltaTime) : 0;
         renderer.Canvas.Text(font, 4, 16, $"FPS {fps}", Color.White());
-        _Minimap(ref renderer);
         var keys = Art.Controls;
+        if (DoorAhead >= 0)
+        {
+            var door = Map.Doors[DoorAhead];
+            string what = door.Locked ? "LOCKED" : (door.State == DoorState.Open || door.State == DoorState.Opening ? "CLOSE" : "OPEN");
+            string prompt = door.Locked ? what : $"{KeyName(keys, Action.Use)}: {what}";
+            renderer.Canvas.Text(font, (Width - font.Measure(prompt)) / 2, Height / 2 + 24, prompt, Color.White());
+        }
+        if (MessageTime > 0.0)
+        {
+            int width = Art.Font.Measure(Message);
+            renderer.DrawText(Art.Font, (Width - width) / 2, 36, Message, Color.White());
+        }
+        _Minimap(ref renderer);
         renderer.Canvas.FillRect(Rect.Create(0, Height - 21, Width, 21), Color.Black().WithAlpha(140));
         var gray = Color.FromRgb(0xC8D3E0u);
-        string walk = $"{KeyName(keys, Action.Up)} {KeyName(keys, Action.Down)}: WALK  {KeyName(keys, Action.Left)} {KeyName(keys, Action.Right)}: TURN  {KeyName(keys, Action.StrafeLeft)} {KeyName(keys, Action.StrafeRight)}: STEP ASIDE";
-        string more = $"{KeyName(keys, Action.Leap)}: JUMP  {KeyName(keys, Action.Look)}/{KeyName(keys, Action.LookUp)}/{KeyName(keys, Action.LookDown)}: LOOK  {KeyName(keys, Action.Back)}: TITLE";
+        string walk = $"{KeyName(keys, Action.Up)} {KeyName(keys, Action.Down)}: WALK  {KeyName(keys, Action.Left)} {KeyName(keys, Action.Right)}: TURN  {KeyName(keys, Action.StrafeLeft)} {KeyName(keys, Action.StrafeRight)}: ASIDE";
+        string more = $"{KeyName(keys, Action.Leap)}: JUMP  {KeyName(keys, Action.Use)}: DOOR  {KeyName(keys, Action.Look)}: LOOK  {KeyName(keys, Action.Back)}: TITLE";
         renderer.Canvas.Text(font, 4, Height - 19, walk, gray);
         renderer.Canvas.Text(font, 4, Height - 10, more, gray);
     }

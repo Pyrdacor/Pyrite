@@ -18,6 +18,8 @@ struct SoundBank
     Sound Land;
     /// The player falls into a pit.
     Sound Fall;
+    /// A door of the courtyard slides up or down.
+    Sound Door;
     /// The music of the title and the solar system.
     Sound Theme;
     /// The music of the platform level.
@@ -36,6 +38,7 @@ struct SoundBank
             Coin = try assets.LoadSound("coin.wav"),
             Land = try assets.LoadSound("land.wav"),
             Fall = try assets.LoadSound("fall.wav"),
+            Door = try assets.LoadSound("door.wav"),
             Theme = try Theme(),
             Platforms = try PlatformTheme(),
         };

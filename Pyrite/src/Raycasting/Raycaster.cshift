@@ -279,19 +279,19 @@ struct Raycaster
             double light = cell.Light * (northSouth ? f.SideShade : 1.0);
             if (next.IsClosed())
             {
-                _Wall(ref f, next.WallTexture, light, distance, u, cell.Floor, cell.Ceiling);
+                _Side(ref f, next, light, distance, u, cell.Floor, cell.Ceiling);
                 return;
             }
             if (next.Floor > cell.Floor)
             {
                 // a step up: its side, and nothing below its top is seen beyond it
-                _Wall(ref f, next.WallTexture, light, distance, u, cell.Floor, next.Floor);
+                _Side(ref f, next, light, distance, u, cell.Floor, next.Floor);
                 f.Bottom = Math.Min(f.Bottom, _Row(f.Horizon + (f.CamZ - next.Floor) * f.Focal / distance, f.Height));
             }
             if (next.Ceiling < cell.Ceiling && !(cell.IsOpen() && next.IsOpen()))
             {
                 // a lower ceiling: the lintel above it, and nothing above its bottom is seen beyond it
-                _Wall(ref f, next.WallTexture, light, distance, u, next.Ceiling, cell.Ceiling);
+                _Side(ref f, next, light, distance, u, next.Ceiling, cell.Ceiling);
                 f.Top = Math.Max(f.Top, _Row(f.Horizon + (f.CamZ - next.Ceiling) * f.Focal / distance, f.Height));
             }
             if (f.Top >= f.Bottom)
@@ -353,8 +353,30 @@ struct Raycaster
         f.Depth[i] = distance;
     }
 
-    // a wall of `texture` from the height `low` to `high` at `distance`, in the open rows of the column
-    static void _Wall(ref _RayFrame f, int texture, double light, double distance, double u, double low, double high)
+    // the side of `next` from the height `low` to `high`: its wall, and the part of its door that is in the opening
+    static void _Side(ref _RayFrame f, GridCell next, double light, double distance, double u, double low, double high)
+    {
+        if (!next.HasDoor || next.DoorTop <= next.Ceiling)
+        {
+            _Wall(ref f, next.WallTexture, light, distance, u, low, high, 0.0, 0.0);
+            return;
+        }
+        // what is seen of the door lies between its lower edge (the ceiling of its cell) and the top of the opening;
+        // its picture is as tall as the opening and hangs from the lower edge, so it rises with the door and its top
+        // part is hidden in the wall
+        double doorLow = next.Ceiling;
+        double doorHigh = next.DoorTop;
+        double opening = next.DoorTop - next.Floor;
+        _Wall(ref f, next.WallTexture, light, distance, u, low, Math.Min(high, doorLow), 0.0, 0.0);
+        _Wall(ref f, next.DoorTexture, light, distance, u, Math.Max(low, doorLow), Math.Min(high, doorHigh), doorLow + opening, opening);
+        _Wall(ref f, next.WallTexture, light, distance, u, Math.Max(low, doorHigh), high, 0.0, 0.0);
+    }
+
+    // a wall of `texture` from the height `low` to `high` at `distance`, in the open rows of the column; with a
+    // `stretch` above 0 the texture covers the heights from `top` down `stretch` once (a door), else it repeats every
+    // unit of height
+    static void _Wall(ref _RayFrame f, int texture, double light, double distance, double u, double low, double high,
+                      double top, double stretch)
     {
         if (texture < 0 || texture >= f.Map.Textures.Count() || high <= low)
             return;
@@ -369,10 +391,10 @@ struct Raycaster
         int fogLevel = _FogOf(ref f, distance);
         for (var y = start; y < end; y += 1)
         {
-            // the height of the wall at this row; the texture repeats every unit of height, aligned to the world,
-            // so that bricks of walls side by side meet
+            // the height of the wall at this row; a repeating texture is aligned to the world, so that bricks of
+            // walls side by side meet
             double z = f.CamZ - ((double)y + 0.5 - f.Horizon) / scale;
-            double v = -z - Math.Floor(-z);
+            double v = stretch > 0.0 ? Math.Clamp((top - z) / stretch, 0.0, 0.999999) : -z - Math.Floor(-z);
             int ty = Math.Min((int)(v * (double)image.Height), image.Height - 1);
             int i = y * f.Width + f.Column;
             f.Pixels[i] = _Lit(image.Pixels[ty * image.Width + tx], lightLevel, fogLevel, ref f);

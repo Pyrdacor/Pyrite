@@ -8,7 +8,7 @@ GridMap _Corridor(string middle)
     legend.Set('.', GridCell.Room(0.0, 1.0, 1, 2, 0));
     legend.Set('=', GridCell.Room(0.3, 1.0, 4, 2, 3));
     legend.Set('o', GridCell.Open(0.0, 1.0, 1, 0));
-    string[] rows = ["######", middle, "######"];
+    string[] rows = ["#######", middle, "#######"];
     GridMap map;
     if (GridMap.FromRows(rows, legend) is GridMap made)
         map = made;
@@ -161,4 +161,95 @@ test "a map from rows names a character it does not know"
         Assert.True(e.Message.Contains("'x' in row 2, column 2"));
     else
         Assert.Fail("x is not in the legend");
+}
+
+// the corridor with a door in column 3 that opens to 1.0 at 2 units a second; the door is yellow
+GridMap _DoorCorridor(string middle, double stayOpen)
+{
+    var map = _Corridor(middle);
+    map.AddDoor(3, 1, 1.0, 2.0, stayOpen, 3);
+    return map;
+}
+
+bool _Has(ReadOnlySlice<DoorEvent> events, DoorState state)
+{
+    foreach (var e in events)
+    {
+        if (e.State == state)
+            return true;
+    }
+    return false;
+}
+
+test "a door is a wall until it opens, and rises out of the way"
+{
+    var map = _DoorCorridor("#.....#", 0.0);
+    Assert.Equal(0, map.DoorAt(3, 1));
+    Assert.Equal(-1, map.DoorAt(2, 1));
+    Assert.True(map.Get(3, 1).IsClosed());
+    var shut = _Look(map, new Billboard[0]);
+    Assert.Equal(_Rgb(255, 255, 0), shut.GetArgb(32, 10));
+    Assert.Equal(_Rgb(255, 255, 0), shut.GetArgb(32, 38));
+    Assert.True(Math.Abs(map.Move(Vector2.Create(2.5, 1.5), Vector2.Create(0.4, 0.0), 0.25, 0.0, 0.7, 0.3).X - 2.75) < 0.001);
+
+    Assert.True(map.OpenDoor(0));
+    Assert.False(map.OpenDoor(0));
+    Assert.Equal(0, map.Update(0.25).Length);   // halfway up, still opening
+    Assert.True(Math.Abs(map.Doors[0].Openness(map) - 0.5) < 0.001);
+    var half = _Look(map, new Billboard[0]);
+    Assert.Equal(_Rgb(255, 255, 0), half.GetArgb(32, 10));   // the door above its lower edge
+    Assert.Equal(_Rgb(0, 255, 0), half.GetArgb(32, 38));     // the floor beyond, under it
+    // no room for a head yet
+    Assert.True(map.Move(Vector2.Create(2.5, 1.5), Vector2.Create(0.4, 0.0), 0.25, 0.0, 0.7, 0.3).X < 2.76);
+
+    var events = map.Update(0.3);
+    Assert.True(_Has(events, DoorState.Open));
+    Assert.True(map.Doors[0].State == DoorState.Open);
+    Assert.True(map.Move(Vector2.Create(2.5, 1.5), Vector2.Create(0.4, 0.0), 0.25, 0.0, 0.7, 0.3).X > 2.85);
+    // open, nothing of the door shows: the far wall is red again
+    Assert.Equal(_Rgb(255, 0, 0), _Look(map, new Billboard[0]).GetArgb(32, 24));
+}
+
+test "a door closes by itself, but not onto a body"
+{
+    var map = _DoorCorridor("#.....#", 1.0);
+    map.OpenDoor(0);
+    map.Update(0.5);
+    Assert.True(map.Doors[0].State == DoorState.Open);
+    Vector2[] under = [Vector2.Create(3.5, 1.5)];
+    Vector2[] away = [Vector2.Create(1.5, 1.5)];
+    Assert.Equal(0, map.Update(1.1, under, 0.2).Length);   // it waits while the body stands there
+    Assert.True(map.Doors[0].State == DoorState.Open);
+    Assert.True(_Has(map.Update(0.6, away, 0.2), DoorState.Closing));
+    Assert.True(_Has(map.Update(0.1, under, 0.2), DoorState.Opening));   // it goes back up
+    map.Update(0.2, away, 0.2);
+    map.CloseDoor(0);
+    Assert.True(_Has(map.Update(0.6, away, 0.2), DoorState.Closed));
+    Assert.True(map.Get(3, 1).IsClosed());
+}
+
+test "locked doors stay shut, and a copy has doors of its own"
+{
+    var map = _DoorCorridor("#.....#", 0.0);
+    map.SetLocked(0, true);
+    Assert.False(map.OpenDoor(0));
+    Assert.False(map.ToggleDoor(0));
+    map.SetLocked(0, false);
+    var copy = map.Copy();
+    Assert.True(copy.ToggleDoor(0));
+    copy.Update(1.0);
+    Assert.False(copy.Get(3, 1).IsClosed());
+    Assert.True(map.Get(3, 1).IsClosed());
+    Assert.True(map.Doors[0].State == DoorState.Closed);
+}
+
+test "the door ahead is found, not through a wall"
+{
+    var map = _DoorCorridor("#.....#", 0.0);
+    Assert.Equal(0, map.FindDoor(Vector2.Create(1.5, 1.5), Vector2.Create(1.0, 0.0), 2.0, 0.5));
+    Assert.Equal(-1, map.FindDoor(Vector2.Create(1.5, 1.5), Vector2.Create(1.0, 0.0), 1.0, 0.5));
+    Assert.Equal(-1, map.FindDoor(Vector2.Create(1.5, 1.5), Vector2.Create(-1.0, 0.0), 5.0, 0.5));
+    Assert.Equal(0, map.FindDoor(Vector2.Create(3.5, 1.5), Vector2.Create(1.0, 0.0), 1.0, 0.5));   // standing in it
+    var walled = _DoorCorridor("#.#...#", 0.0);
+    Assert.Equal(-1, walled.FindDoor(Vector2.Create(1.5, 1.5), Vector2.Create(1.0, 0.0), 5.0, 0.5));
 }

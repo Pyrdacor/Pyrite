@@ -25,3 +25,4 @@ LookUp = PageUp
 LookDown = PageDown
 Look = MouseRight
 Leap = Space
+Use = F, MouseLeft

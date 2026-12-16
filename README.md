@@ -156,7 +156,8 @@ Error<int> Main()
 - **Raycaster (3D)**: a `GridMap` of `GridCell`s (floor and ceiling height, textures, light; `Room`, `Open` under
   the sky, `Wall`), seen by a `Camera3D` (position, eye height, angle, pitch) and drawn by `Raycaster.Render` into the
   picture, with `Billboard`s covered pixel by pixel. `GridMap.Move` slides a round body along walls and up steps,
-  `Cast` follows a line of sight.
+  `Cast` follows a line of sight. Doors (`AddDoor`) are cells whose ceiling slides up and down; they close by
+  themselves, can be locked, and do not come down on the player.
 
   ```csharp
   var map = try GridMap.FromRows(rows, legend);   // legend: char -> GridCell

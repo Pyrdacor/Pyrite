@@ -28,6 +28,13 @@ struct GridCell
     int WallTexture;
     /// How bright the cell is: 1 full, 0 black. Its floor, its ceiling and its sides, and the billboards in it.
     double Light;
+    /// Whether a door is in the cell ([GridMap.AddDoor]): its sides show [GridCell.DoorTexture] between its
+    /// ceiling and [GridCell.DoorTop], the part of the door that is still in the opening.
+    bool HasDoor;
+    /// The picture of the door, stretched over the height of the opening; it rises with the door.
+    int DoorTexture;
+    /// The height of the top of the door's opening.
+    double DoorTop;
 
     /// A room: a floor at `floor`, a ceiling at `ceiling`, with textures.
     static GridCell Room(double floor, double ceiling, int floorTexture, int ceilingTexture, int wallTexture)
@@ -104,7 +111,8 @@ struct GridHit
 /// map.AddTextures(try assets.LoadSheet("textures.png", 32, 32));
 /// ```
 ///
-/// Like a `List`, the copies of a map share its cells and textures.
+/// Like a `List`, the copies of a map share its cells, doors and textures; [GridMap.Copy] makes one of its own (a level
+/// that starts again).
 struct GridMap
 {
     /// The number of columns.
@@ -127,6 +135,8 @@ struct GridMap
     double FogDistance;
     /// What lies beyond the edges of the map: a wall at first.
     GridCell Outside;
+    /// The doors ([GridMap.AddDoor]).
+    List<Door> Doors;
 
     /// A map of `width` x `height` cells that are all `fill`.
     static GridMap Create(int width, int height, GridCell fill)
@@ -144,7 +154,19 @@ struct GridMap
             FogColor = Color.FromRgb(0x9FB8D0u),
             FogDistance = 0.0,
             Outside = GridCell.Wall(0),
+            Doors = List<Door>.Create(),
         };
+    }
+
+    /// A copy with cells and doors of its own (the textures and the sky are shared: they do not change).
+    GridMap Copy()
+    {
+        var copy = this;
+        copy.Cells = Cells.Clone();
+        copy.Doors = List<Door>.Create();
+        foreach (var door in Doors)
+            copy.Doors.Add(door);
+        return copy;
     }
 
     /// A map from rows of text: each character is a cell of `legend`. Rows may differ in length; the map is as wide as
@@ -308,6 +330,220 @@ struct GridMap
             p.Y = y;
         }
         return p;
+    }
+
+    // ---- doors ----
+
+    /// Makes the cell (`x`, `y`) a door that is shut: its ceiling comes down to its floor. Opened, the ceiling rises to
+    /// `openHeight` at `speed` units a second; after `stayOpen` seconds it closes by itself (0: it stays open). The
+    /// door shows `texture`, stretched over the opening, and slides up into the wall above it (the cell's
+    /// [GridCell.WallTexture]). Returns its index in [GridMap.Doors].
+    int AddDoor(int x, int y, double openHeight, double speed, double stayOpen, int texture)
+    {
+        var cell = Get(x, y);
+        cell.HasDoor = true;
+        cell.DoorTexture = texture;
+        cell.DoorTop = openHeight;
+        Set(x, y, cell);
+        var door = Door
+        {
+            X = x,
+            Y = y,
+            ClosedHeight = cell.Floor,
+            OpenHeight = openHeight,
+            Speed = Math.Max(speed, 0.001),
+            StayOpen = stayOpen,
+            State = DoorState.Closed,
+        };
+        Doors.Add(door);
+        _SetDoorHeight(door, door.ClosedHeight);
+        return Doors.Count() - 1;
+    }
+
+    /// The index of the door in the cell (`x`, `y`), or -1.
+    int DoorAt(int x, int y)
+    {
+        for (var i = 0; i < Doors.Count(); i += 1)
+        {
+            if (Doors[i].X == x && Doors[i].Y == y)
+                return i;
+        }
+        return -1;
+    }
+
+    /// Starts to open the door `index`. False when it is locked, open already or opening.
+    bool OpenDoor(int index)
+    {
+        var door = Doors[index];
+        if (door.Locked || door.State == DoorState.Open || door.State == DoorState.Opening)
+            return false;
+        door.State = DoorState.Opening;
+        Doors[index] = door;
+        return true;
+    }
+
+    /// Starts to close the door `index`. False when it is closed already or closing.
+    bool CloseDoor(int index)
+    {
+        var door = Doors[index];
+        if (door.State == DoorState.Closed || door.State == DoorState.Closing)
+            return false;
+        door.State = DoorState.Closing;
+        Doors[index] = door;
+        return true;
+    }
+
+    /// Opens the door `index` when it is shut or closing, else closes it. False when nothing starts (a locked door).
+    bool ToggleDoor(int index)
+    {
+        var state = Doors[index].State;
+        if (state == DoorState.Closed || state == DoorState.Closing)
+            return OpenDoor(index);
+        return CloseDoor(index);
+    }
+
+    /// Locks the door `index` (`true`) or unlocks it. A locked door that is open stays open until it is closed.
+    void SetLocked(int index, bool locked)
+    {
+        var door = Doors[index];
+        door.Locked = locked;
+        Doors[index] = door;
+    }
+
+    /// The first door along a ray from `from` in the direction `direction`, within `maxDistance` cells, before
+    /// anything that blocks the ray at the height `z`: the door the player stands before and looks at. -1 for none.
+    int FindDoor(Vector2 from, Vector2 direction, double maxDistance, double z)
+    {
+        double length = direction.Length();
+        if (length == 0.0 || Doors.Count() == 0)
+            return -1;
+        double dx = direction.X / length;
+        double dy = direction.Y / length;
+        int x = (int)Math.Floor(from.X);
+        int y = (int)Math.Floor(from.Y);
+        int here = DoorAt(x, y);
+        if (here >= 0)
+            return here;
+        double deltaX = dx == 0.0 ? 1e30 : Math.Abs(1.0 / dx);
+        double deltaY = dy == 0.0 ? 1e30 : Math.Abs(1.0 / dy);
+        int stepX = dx < 0.0 ? -1 : 1;
+        int stepY = dy < 0.0 ? -1 : 1;
+        double sideX = dx < 0.0 ? (from.X - (double)x) * deltaX : ((double)(x + 1) - from.X) * deltaX;
+        double sideY = dy < 0.0 ? (from.Y - (double)y) * deltaY : ((double)(y + 1) - from.Y) * deltaY;
+        while (Contains(x, y))
+        {
+            double distance;
+            if (sideX < sideY)
+            {
+                distance = sideX;
+                sideX += deltaX;
+                x += stepX;
+            }
+            else
+            {
+                distance = sideY;
+                sideY += deltaY;
+                y += stepY;
+            }
+            if (distance > maxDistance)
+                return -1;
+            int door = DoorAt(x, y);
+            if (door >= 0)
+                return door;
+            var cell = Get(x, y);
+            if (cell.IsClosed() || z < cell.Floor || (!cell.IsOpen() && z > cell.Ceiling))
+                return -1;
+        }
+        return -1;
+    }
+
+    /// Moves the doors by `seconds`; returns what changed.
+    DoorEvent[] Update(double seconds)
+    {
+        return Update(seconds, new Vector2[0], 0.0);
+    }
+
+    /// Moves the doors by `seconds`: rising, staying open, coming down. A door that comes down onto one of `bodies`
+    /// (circles of `radius`) opens again instead, and one that should close by itself waits while a body is under it.
+    /// Returns the doors whose state changed, with their new state: for sounds.
+    DoorEvent[] Update(double seconds, ReadOnlySlice<Vector2> bodies, double radius)
+    {
+        var events = List<DoorEvent>.Create();
+        for (var i = 0; i < Doors.Count(); i += 1)
+        {
+            var door = Doors[i];
+            var before = door.State;
+            double height = Get(door.X, door.Y).Ceiling;
+            switch (door.State)
+            {
+            case DoorState.Opening:
+                height += door.Speed * seconds;
+                if (height >= door.OpenHeight)
+                {
+                    height = door.OpenHeight;
+                    door.State = DoorState.Open;
+                    door.Timer = door.StayOpen;
+                }
+                break;
+            case DoorState.Open:
+                if (door.StayOpen > 0.0)
+                {
+                    door.Timer -= seconds;
+                    if (door.Timer <= 0.0)
+                    {
+                        if (_Under(door, bodies, radius))
+                            door.Timer = 0.5;   // try again a little later
+                        else
+                            door.State = DoorState.Closing;
+                    }
+                }
+                break;
+            case DoorState.Closing:
+                if (_Under(door, bodies, radius))
+                {
+                    door.State = DoorState.Opening;
+                    break;
+                }
+                height -= door.Speed * seconds;
+                if (height <= door.ClosedHeight)
+                {
+                    height = door.ClosedHeight;
+                    door.State = DoorState.Closed;
+                }
+                break;
+            default:
+                break;
+            }
+            Doors[i] = door;
+            _SetDoorHeight(door, height);
+            if (door.State != before)
+                events.Add(DoorEvent { Door = i, State = door.State });
+        }
+        return events.ToArray();
+    }
+
+    void _SetDoorHeight(Door door, double height)
+    {
+        if (!Contains(door.X, door.Y))
+            return;
+        var cell = Cells[door.Y * Width + door.X];
+        cell.Ceiling = height;
+        Cells[door.Y * Width + door.X] = cell;
+    }
+
+    // whether a circle of `radius` at one of `bodies` overlaps the door's cell
+    static bool _Under(Door door, ReadOnlySlice<Vector2> bodies, double radius)
+    {
+        foreach (var body in bodies)
+        {
+            double nearestX = Math.Clamp(body.X, (double)door.X, (double)(door.X + 1));
+            double nearestY = Math.Clamp(body.Y, (double)door.Y, (double)(door.Y + 1));
+            double dx = body.X - nearestX;
+            double dy = body.Y - nearestY;
+            if (dx * dx + dy * dy < radius * radius)
+                return true;
+        }
+        return false;
     }
 
     /// Follows a ray from `from` in the direction `direction` at the height `z` for at most `maxDistance` cells, and

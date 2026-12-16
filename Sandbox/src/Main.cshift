@@ -23,6 +23,7 @@
 //   courtyard: arrows / WASD  walk and turn
 //           Q / E           step aside
 //           Space           jump
+//           F / mouse click open or close the door ahead
 //           right mouse button held, Page Up / Page Down   look around, up and down
 //           Esc             back to the title
 //   everywhere: M           the sound on and off

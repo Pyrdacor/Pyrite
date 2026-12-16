@@ -1,0 +1,65 @@
+namespace Pyrite;
+
+/// Where a [Door] is in its movement.
+enum DoorState : int32
+{
+    /// Shut: the cell is a wall.
+    Closed,
+    /// Rising.
+    Opening,
+    /// Up: the way is free.
+    Open,
+    /// Coming down.
+    Closing,
+}
+
+/// A door of a [GridMap]: a cell whose ceiling rises from its floor to an open height and comes down again, like a
+/// gate. Halfway up it is a lintel that a body does not fit under yet, so the movement needs no special case: the
+/// [Raycaster] draws it as the side of a lower ceiling, and [GridMap.Move] lets a body through when there is room for
+/// its head. Its picture ([GridCell.DoorTexture]) rises with it and disappears into the wall above the opening.
+///
+/// Made by [GridMap.AddDoor]; opened by [GridMap.OpenDoor] and moved by [GridMap.Update].
+struct Door
+{
+    /// The column of its cell.
+    int X;
+    /// The row of its cell.
+    int Y;
+    /// The height of its ceiling when it is shut: the floor of the cell.
+    double ClosedHeight;
+    /// The height of its ceiling when it is open.
+    double OpenHeight;
+    /// How fast it moves, in units of height a second.
+    double Speed;
+    /// The seconds it stays open before it closes by itself; 0: it stays open until [GridMap.CloseDoor].
+    double StayOpen;
+    /// Where it is in its movement.
+    DoorState State;
+    /// Whether it does not open ([GridMap.OpenDoor] refuses): it needs a key, a switch, the end of a fight.
+    bool Locked;
+    /// The seconds left until it closes by itself, while it is open.
+    double Timer;
+
+    /// How far it is open: 0 shut, 1 open.
+    double Openness(const ref GridMap map)
+    {
+        if (OpenHeight <= ClosedHeight)
+            return 1.0;
+        return Math.Clamp((map.Get(X, Y).Ceiling - ClosedHeight) / (OpenHeight - ClosedHeight), 0.0, 1.0);
+    }
+
+    /// The middle of its cell.
+    Vector2 Center()
+    {
+        return Vector2.Create((double)X + 0.5, (double)Y + 0.5);
+    }
+}
+
+/// That a [Door] changed its state in [GridMap.Update]: for the sound of a door that starts to move or shuts.
+struct DoorEvent
+{
+    /// The index of the door in [GridMap.Doors].
+    int Door;
+    /// Its new state.
+    DoorState State;
+}

@@ -106,6 +106,50 @@ longer ones. Falling and jumping are up to the game: compare the feet with `Floo
 `Map.Cast(from, direction, maxDistance, z)` follows a ray at the height `z` to the first cell that blocks it: a
 line of sight, a shot, or the wall the player looks at.
 
+## Doors
+
+A [`Door`](../../reference/raycasting/door/) is a cell whose ceiling rises from its floor up to the top of its opening
+and comes down again, like a gate. Shut, the cell is a wall. Halfway up, the door is a lintel that a body does not
+fit under yet. So the renderer and `Move` need no special case: you pass once there is room for your head.
+
+```cshift
+// in the doorway (5, 3): opens up to its ceiling (0.8), at 1.6 units a second, closes after 4 seconds, texture 8
+int door = map.AddDoor(5, 3, map.Get(5, 3).Ceiling, 1.6, 4.0, 8);
+map.SetLocked(door, true);   // until the player finds the key
+```
+
+The door's picture is stretched over the opening and rises with the door: halfway open, its lower half still hangs in
+the opening, and the rest has disappeared into the wall above. The wall around the door keeps the cell's
+`WallTexture`.
+
+Each frame, the game moves the doors and opens the one the player looks at:
+
+```cshift
+int ahead = map.FindDoor(position, forward, 1.2, feet + 0.35);   // the door within reach, or -1
+if (actions.JustPressed(Action.Use) && ahead >= 0 && map.ToggleDoor(ahead))
+    audio.Play(Art.Door);
+
+Vector2[] bodies = [position];
+foreach (var e in map.Update(dt, bodies, 0.2))   // what changed by itself
+{
+    if (e.State == DoorState.Closing)
+        audio.Play(Art.Door);
+}
+```
+
+| Method | |
+|---|---|
+| `OpenDoor`, `CloseDoor`, `ToggleDoor` | start the movement; false when nothing starts (locked, already there) |
+| `SetLocked(door, locked)` | a locked door does not open |
+| `DoorAt(x, y)`, `FindDoor(from, direction, reach, z)` | the door in a cell, the door ahead |
+| `Update(seconds, bodies, radius)` | moves the doors and returns the `DoorEvent`s of the changes it made |
+| `Doors[i].State`, `Doors[i].Openness(map)` | `Closed`, `Opening`, `Open`, `Closing`; 0 to 1 |
+
+A door that comes down onto one of the `bodies` goes back up. One that should close by itself waits while someone
+stands under it. Changes that the game starts itself (`ToggleDoor`) are not reported again by `Update`. Copies of a
+map share their doors; `map.Copy()` makes one with its own cells and doors. That is how a level starts again with
+every door shut.
+
 ## Good to know
 
 - Everything beyond the edges of the map is `map.Outside`, which is a wall at first.
