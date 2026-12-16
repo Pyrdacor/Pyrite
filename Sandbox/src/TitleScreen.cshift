@@ -23,6 +23,25 @@ struct TitleScreen : IScreen<Screen>
                 .Rotated(angle));
         }
 
+        // embers that rise slowly from below the screen; run for a while first, so that the screen starts full
+        var embers = ParticleEmitter.Create();
+        embers.Rate = 14.0;
+        embers.Emitting = true;
+        embers.LifeMin = 4.0;
+        embers.LifeMax = 7.0;
+        embers.SpeedMin = 12.0;
+        embers.SpeedMax = 30.0;
+        embers.Spread = 0.5;
+        embers.Area = Vector2.Create((double)Width, 0.0);
+        embers.SizeStart = 2.0;
+        embers.SizeEnd = 1.0;
+        embers.ColorStart = Color.FromRgb(0xFFD27Au).WithAlpha(220);
+        embers.ColorEnd = Color.FromRgb(0xFF6A00u).WithAlpha(0);
+        embers.Space = ParticleSpace.Local;
+        for (var i = 0; i < 60; i += 1)
+            embers.Update(0.1, Matrix2D.Identity());
+        scene.Add(Node.Particles("embers", embers).At((double)Width / 2.0, (double)Height + 4.0).OnLayer(-1));
+
         // the name in the image font of assets/, three times as large; it sways (image text turns with its node)
         var title = scene.Add(Node.CenteredLabel("title", "PYRITE", art.Font, Color.White())
             .At((double)Width / 2.0, 82.0)

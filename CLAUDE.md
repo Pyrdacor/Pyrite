@@ -49,6 +49,9 @@ generated from the `///` comments (`cshiftc doc` rejects `@error` with free text
   value when it begins (after its delay), and its fields that the scene needs are public with `@internal` (privacy is
   per struct). Nodes have a `Tint` (set to white by the factories) that the renderer multiplies down the tree; a node
   made with `Node { ... }` directly is invisible until its `Tint` is set. `Timer` is a plain value for screens.
+- Particles: a `ParticleEmitter` lives in a node's `ParticlesVisual`; `Scene.Update` moves them (with the node's world
+  matrix, for particles in world space) and writes the visual back, like animated sprites. World-space particles are
+  drawn through the camera alone. Each emitter seeds its `Random` from a global counter.
 - Checking what a window program draws without a screen: render screens into `Renderer2D.Screen` from a small
   program and `Image.Save` them as PNG (a scratch project can list single source files of the Sandbox).
 

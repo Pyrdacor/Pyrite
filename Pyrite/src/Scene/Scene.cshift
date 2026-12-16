@@ -439,11 +439,12 @@ struct Scene
 
     // ---- animations ----
 
-    /// Lets `seconds` pass for the tweens and for every animated sprite of the scene (call it once a frame with
-    /// `frame.DeltaTime`).
+    /// Lets `seconds` pass for the tweens, the animated sprites and the particles of the scene (call it once a frame
+    /// with `frame.DeltaTime`).
     void Update(double seconds)
     {
         _UpdateTweens(seconds);
+        var done = List<Handle<Node>>.Create();
         foreach (var (handle, node) in _nodes)
         {
             if (node.Visual is AnimatedSpriteVisual animated)
@@ -455,7 +456,54 @@ struct Scene
                 n.Visual = animated;
                 _nodes[handle] = n;
             }
+            else if (node.Visual is ParticlesVisual particles)
+            {
+                particles.Emitter.Update(seconds, WorldMatrix(handle));
+                var n = node;
+                n.Visual = particles;
+                _nodes[handle] = n;
+                if (particles.Emitter.RemoveWhenDone && particles.Emitter.IsDone())
+                    done.Add(handle);
+            }
         }
+        // removed afterwards: the slot map must not change while it is walked
+        foreach (var handle in done)
+            Remove(handle);
+    }
+
+    // ---- particles ----
+
+    /// Emits `count` particles of the particle node `node` at once (an explosion, a puff of dust). Returns false if
+    /// `node` shows no particles.
+    bool Burst(Handle<Node> node, int count)
+    {
+        var n = _nodes[node];
+        if (n.Visual is not ParticlesVisual particles)
+            return false;
+        particles.Emitter.Emit(count, WorldMatrix(node));
+        n.Visual = particles;
+        _nodes[node] = n;
+        return true;
+    }
+
+    /// Starts or stops the steady emission (`Rate`) of the particle node `node`; the particles in the air fly on.
+    void SetEmitting(Handle<Node> node, bool emitting)
+    {
+        var n = _nodes[node];
+        if (n.Visual is ParticlesVisual particles)
+        {
+            particles.Emitter.Emitting = emitting;
+            n.Visual = particles;
+            _nodes[node] = n;
+        }
+    }
+
+    /// The number of particles of `node` that are alive (0 for a node that shows no particles).
+    int ParticleCount(Handle<Node> node)
+    {
+        if (_nodes[node].Visual is ParticlesVisual particles)
+            return particles.Emitter.Count();
+        return 0;
     }
 
     /// Plays `animation` on the animated sprite `node` from its start; an animation of the same name that is already

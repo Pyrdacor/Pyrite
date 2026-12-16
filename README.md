@@ -3,7 +3,7 @@
 A game framework for [CShift](https://github.com/Robert-Schneckenhaus/CShift). It builds on CShift's standard
 library (window, input, canvas, images) and adds scenes with a scene graph, 2D transformations that children inherit
 from their parents, a camera, tile maps with collisions, assets from files (or embedded in the program), image fonts,
-input actions that the player can rebind, tweens and timers, and a game loop.
+input actions that the player can rebind, tweens and timers, particles, and a game loop.
 
 **Documentation:** [pyrdacor.github.io/Pyrite](https://pyrdacor.github.io/Pyrite/) — a guide and the API reference.
 
@@ -65,7 +65,7 @@ Error<int> Main()
 - **Scene**: a graph of nodes under one root, a `Camera2D` and a background color. Nodes are kept in a `SlotMap`
   and reached by `Handle<Node>`; a handle of a removed node is recognised as stale.
 - **Node**: a `Transform2D` (position, rotation, scale) relative to its parent, a `Visual` (sprite, animated sprite,
-  rectangle, circle, text, image text, tile map or nothing), a layer and a hidden flag. Nodes are values: change them through the scene
+  rectangle, circle, text, image text, tile map, particles or nothing), a layer and a hidden flag. Nodes are values: change them through the scene
   (`SetPosition`, `Rotate`, `SetScale`, ...) or with `Get`/`Set`.
 - **Animations**: an `AnimatedSpriteVisual` plays a `SpriteAnimation` (frames of a `SpriteSheet`, looping or once).
   `scene.Update(frame.DeltaTime)` advances all of them; `scene.Play(node, walk)` switches (an animation of the same
@@ -141,6 +141,16 @@ Error<int> Main()
   Scene.Start(Tween.MoveBy(coin, Vector2.Create(0.0, -18.0), 0.5).Eased(Ease.OutQuad));
   Scene.Start(Tween.FadeTo(coin, 0.0, 0.5).ThenRemove());
   if (spawn.Update(frame.DeltaTime)) SpawnEnemy();
+  ```
+- **Particles**: a `ParticleEmitter` (rate, life, speed, direction and spread, gravity, drag, size and color over the
+  life; squares, circles or images) shown by `Node.Particles`. `scene.Burst(node, n)` emits at once, `SetEmitting`
+  turns the stream on and off; particles stay in the world (a smoke trail) or move with the node. `Sparks(color)` and
+  `Smoke(color, rate)` are presets; `RemoveWhenDone` makes a burst remove its node.
+
+  ```csharp
+  var sparks = ParticleEmitter.Sparks(Color.Yellow());
+  sparks.RemoveWhenDone = true;
+  scene.Burst(scene.Add(Node.Particles("sparks", sparks).At(x, y)), 30);
   ```
 - **Renderer2D**: draws a scene into the picture of the game: sorted by layer, then in the order of the graph.
   Sprites and rectangles can be turned and scaled freely. `renderer.Canvas` draws directly (a HUD).

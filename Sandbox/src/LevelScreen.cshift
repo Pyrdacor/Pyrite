@@ -23,6 +23,7 @@ struct LevelScreen : IScreen<Screen>
     Handle<Node> Ship;
     Handle<Node> Turret;
     Handle<Node> Flame;
+    Handle<Node> Trail;
     Vector2 Velocity;
     List<DroppedBox> Boxes;
     SpriteSheet ExplosionSheet;
@@ -61,6 +62,17 @@ struct LevelScreen : IScreen<Screen>
             .At(0.0, 6.0)
             .OnLayer(-1));
         var turret = scene.Add(ship, Node.Rectangle("turret", 2.0, 7.0, Color.FromRgb(0xF2B233u)).At(0.0, 1.0).OnLayer(1));
+        // a trail of smoke while the engine runs: the puffs stay in the world where they were blown out, behind the
+        // ship (down in its own space)
+        var smoke = ParticleEmitter.Smoke(Color.FromRgb(0x9AA4B0u), 45.0);
+        smoke.Emitting = false;
+        smoke.Direction = Math.PI / 2.0;
+        smoke.Spread = Math.PI / 4.0;
+        smoke.SpeedMin = 15.0;
+        smoke.SpeedMax = 30.0;
+        smoke.Gravity = Vector2.Zero();
+        smoke.Drag = 1.0;
+        var trail = scene.Add(ship, Node.Particles("trail", smoke).At(0.0, 8.0).OnLayer(-2));
         // the turret turns around its foot, not its middle
         var t = scene.Get(turret);
         if (t.Visual is RectVisual rect)
@@ -79,6 +91,7 @@ struct LevelScreen : IScreen<Screen>
             Ship = ship,
             Turret = turret,
             Flame = flame,
+            Trail = trail,
             Boxes = List<DroppedBox>.Create(),
             ExplosionSheet = Art.Explosion(),
             Random = random,
@@ -149,6 +162,7 @@ struct LevelScreen : IScreen<Screen>
         Velocity = Velocity.Scale(Math.Max(0.0, 1.0 - Drag * dt));
         Scene.Move(Ship, Velocity.Scale(dt));
         Scene.SetVisible(Flame, thrust);
+        Scene.SetEmitting(Trail, thrust);
     }
 
     void _Zoom(const ref Actions<Action> actions, double dt)
@@ -181,6 +195,13 @@ struct LevelScreen : IScreen<Screen>
                 var boom = SpriteAnimation.Once("boom", SpriteAnimation.Range(0, 8), 14.0);
                 var explosion = Scene.Add(Node.Animated("explosion", ExplosionSheet, boom).At(at.X, at.Y).OnLayer(2));
                 Scene.Start(Tween.Wait(explosion, boom.Duration()).ThenRemove());
+                // and sparks of its color fly off; the node removes itself when the last one is gone
+                var color = Scene.Get(box.Node).Visual is RectVisual rect ? rect.Color : Color.White();
+                var sparks = ParticleEmitter.Sparks(color);
+                sparks.Gravity = Vector2.Zero();
+                sparks.Drag = 2.5;
+                sparks.RemoveWhenDone = true;
+                Scene.Burst(Scene.Add(Node.Particles("sparks", sparks).At(at.X, at.Y).OnLayer(3)), 40);
                 Scene.Remove(box.Node);
                 Boxes.RemoveAt(i);
                 continue;

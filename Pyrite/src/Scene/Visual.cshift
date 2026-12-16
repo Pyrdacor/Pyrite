@@ -1,7 +1,7 @@
 namespace Pyrite;
 
 /// What a node shows: one of the visuals below, or nothing (the zero value: a node that only groups its children).
-union Visual { SpriteVisual, AnimatedSpriteVisual, RectVisual, CircleVisual, TextVisual, ImageTextVisual, TileMapVisual }
+union Visual { SpriteVisual, AnimatedSpriteVisual, RectVisual, CircleVisual, TextVisual, ImageTextVisual, TileMapVisual, ParticlesVisual }
 
 /// A part of an image, turned, scaled and mirrored with its node.
 struct SpriteVisual

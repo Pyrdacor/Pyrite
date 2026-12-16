@@ -93,6 +93,12 @@ struct Node
         return Node { Name = name, Local = Transform2D.Identity(), Tint = Color.White(), Visual = TileMapVisual { Map = map } };
     }
 
+    /// A node that shows the particles of `emitter` (see [ParticleEmitter]).
+    static Node Particles(string name, ParticleEmitter emitter)
+    {
+        return Node { Name = name, Local = Transform2D.Identity(), Tint = Color.White(), Visual = ParticlesVisual { Emitter = emitter } };
+    }
+
     /// This node, placed at `x`, `y` relative to its parent.
     Node At(double x, double y)
     {

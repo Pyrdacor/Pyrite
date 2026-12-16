@@ -46,6 +46,7 @@ A node's `Visual` is one of:
 | [`TextVisual`](../../reference/scene/textvisual/) | `Node.Label(name, text, font, color)` with a bitmap `Font` |
 | [`ImageTextVisual`](../../reference/scene/imagetextvisual/) | `Node.Label` / `Node.CenteredLabel` with an [`ImageFont`](../assets-and-fonts/) |
 | [`TileMapVisual`](../../reference/scene/tilemapvisual/) | `Node.Tiles(name, map)` — see [Tile maps](../tile-maps/) |
+| [`ParticlesVisual`](../../reference/particles/particlesvisual/) | `Node.Particles(name, emitter)` — see [Particles](../particles/) |
 
 Sprites, rectangles and centered labels are centered on the node's position; their `Origin` says which of their
 points lies there (and is the point they turn around). To turn a turret around its foot:

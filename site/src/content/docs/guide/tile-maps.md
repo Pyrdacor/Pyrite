@@ -2,7 +2,7 @@
 title: Tile maps and collision
 description: Levels from rows of text, solid tiles, moving boxes through the map, a platformer.
 sidebar:
-  order: 6
+  order: 7
 ---
 
 ## A map from text

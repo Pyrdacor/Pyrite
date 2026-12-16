@@ -12,6 +12,7 @@ struct Renderer2D
     Canvas Canvas;
 
     List<_DrawItem> _items;
+    Matrix2D _view;
 
     /// A renderer with a picture of `width` x `height` pixels.
     static Renderer2D Create(int width, int height)
@@ -45,6 +46,7 @@ struct Renderer2D
         if (scene.Background.A > 0)
             Canvas.Clear(scene.Background);
         var view = scene.Camera.View(Screen.Width, Screen.Height);
+        _view = view;
         _items.Clear();
         _Collect(scene, scene.Root(), view, 0, 0xFFFFFFFFu);
         _items.Sort();
@@ -331,6 +333,7 @@ struct Renderer2D
             case TextVisual t: return true;
             case ImageTextVisual i: return true;
             case TileMapVisual m: return true;
+            case ParticlesVisual p: return true;
         }
         return false;
     }
@@ -365,6 +368,45 @@ struct Renderer2D
             case TileMapVisual tiles:
                 DrawTileMap(tiles.Map, matrix, tintColor);
                 break;
+            case ParticlesVisual particles:
+                // particles in the world are drawn through the camera alone, the others with their node
+                DrawParticles(particles.Emitter, particles.Emitter.Space == ParticleSpace.World ? _view : matrix, tintColor);
+                break;
+        }
+    }
+
+    /// Draws the particles of `emitter` with the transformation `matrix` (from the space of the particles to the
+    /// screen), their colors multiplied with `tint`.
+    void DrawParticles(const ref ParticleEmitter emitter, Matrix2D matrix, Color tint)
+    {
+        if (emitter.Count() == 0 || tint.A == 0)
+            return;
+        uint32 tintArgb = tint.ToArgb();
+        double scale = Math.Sqrt(Math.Abs(matrix.Determinant()));
+        foreach (var p in emitter.Particles)
+        {
+            double size = emitter.SizeOf(p);
+            if (size <= 0.0)
+                continue;
+            var color = _Times(emitter.ColorOf(p), tintArgb);
+            if (color.A == 0)
+                continue;
+            if (emitter.Shape == ParticleShape.Circle)
+            {
+                var center = matrix.Transform(p.Position);
+                Canvas.FillCircle(center.X, center.Y, size / 2.0 * scale, color);
+                continue;
+            }
+            var at = matrix.Multiply(Matrix2D.Translation(p.Position.X, p.Position.Y)).Multiply(Matrix2D.Rotation(p.Rotation));
+            if (emitter.Shape == ParticleShape.Image && emitter.Source.Width > 0)
+            {
+                double factor = size / (double)emitter.Source.Width;
+                var m = at.Multiply(Matrix2D.Scaling(factor, factor))
+                    .Multiply(Matrix2D.Translation(-(double)emitter.Source.Width / 2.0, -(double)emitter.Source.Height / 2.0));
+                DrawImage(emitter.Image, emitter.Source, m, Flip.None, color);
+                continue;
+            }
+            FillRect(at.Multiply(Matrix2D.Translation(-size / 2.0, -size / 2.0)), size, size, color);
         }
     }
 

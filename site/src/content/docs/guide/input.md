@@ -2,7 +2,7 @@
 title: Input actions
 description: Naming what the player does in an enum, binding keys and mouse buttons, rebinding from a file.
 sidebar:
-  order: 7
+  order: 8
 ---
 
 A game that asks "is the space bar down?" has its keys baked in. Pyrite lets the game ask "does the player jump?"

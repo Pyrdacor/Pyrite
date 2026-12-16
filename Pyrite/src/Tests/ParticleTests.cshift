@@ -1,0 +1,152 @@
+namespace Pyrite;
+
+ParticleEmitter _Still(ParticleSpace space)
+{
+    // red squares of 4 pixels that do not move and live a second
+    var e = ParticleEmitter.Create();
+    e.SpeedMin = 0.0;
+    e.SpeedMax = 0.0;
+    e.SizeStart = 4.0;
+    e.SizeEnd = 4.0;
+    e.ColorStart = Color.Red();
+    e.ColorEnd = Color.Red();
+    e.Space = space;
+    return e;
+}
+
+ParticleEmitter _EmitterOf(const ref Scene scene, Handle<Node> node)
+{
+    if (scene.Get(node).Visual is ParticlesVisual particles)
+        return particles.Emitter;
+    Assert.Fail("no particles");
+    return ParticleEmitter.Create();
+}
+
+test "a burst lives as long as its particles"
+{
+    var scene = Scene.Create();
+    var node = scene.Add(Node.Particles("p", ParticleEmitter.Create()));
+    Assert.True(scene.Burst(node, 10));
+    Assert.Equal(10, scene.ParticleCount(node));
+    scene.Update(0.5);
+    Assert.Equal(10, scene.ParticleCount(node));
+    scene.Update(0.6);
+    Assert.Equal(0, scene.ParticleCount(node));
+    Assert.True(scene.Contains(node));   // it stays unless it removes itself
+    Assert.False(scene.Burst(scene.Root(), 5));
+}
+
+test "an emitter emits at its rate until it stops"
+{
+    var scene = Scene.Create();
+    var e = ParticleEmitter.Create();
+    e.Rate = 10.0;
+    e.Emitting = true;
+    var node = scene.Add(Node.Particles("p", e));
+    for (var i = 0; i < 10; i += 1)
+        scene.Update(0.1);
+    Assert.Equal(10, scene.ParticleCount(node));
+    scene.SetEmitting(node, false);
+    scene.Update(1.1);
+    Assert.Equal(0, scene.ParticleCount(node));
+}
+
+test "particles fall with gravity and keep their maximum"
+{
+    var scene = Scene.Create();
+    var e = _Still(ParticleSpace.Local);
+    e.Gravity = Vector2.Create(0.0, 100.0);
+    e.MaxParticles = 3;
+    var node = scene.Add(Node.Particles("p", e).At(50.0, 50.0));
+    scene.Burst(node, 5);
+    Assert.Equal(3, scene.ParticleCount(node));
+    scene.Update(0.1);
+    scene.Update(0.1);
+    var p = _EmitterOf(scene, node).Particles[0];
+    Assert.True(_Near(20.0, p.Velocity.Y));
+    Assert.True(_Near(3.0, p.Position.Y));   // 1 in the first step, 2 in the second
+    Assert.True(_Near(0.0, p.Position.X));   // in the node's space
+}
+
+test "particles in the world start at the node and fly the way it faces"
+{
+    var scene = Scene.Create();
+    var e = _Still(ParticleSpace.World);
+    e.SpeedMin = 10.0;
+    e.SpeedMax = 10.0;
+    e.Direction = 0.0;   // to the right of the node
+    e.Spread = 0.0;
+    var node = scene.Add(Node.Particles("p", e).At(50.0, 40.0).Rotated(Math.PI / 2.0).Scaled(3.0));
+    scene.Burst(node, 1);
+    var p = _EmitterOf(scene, node).Particles[0];
+    Assert.True(_Near(50.0, p.Position.X));
+    Assert.True(_Near(40.0, p.Position.Y));
+    Assert.True(Math.Abs(p.Velocity.X) < 1e-9);
+    Assert.True(_Near(10.0, p.Velocity.Y));   // turned down with the node, not faster for its scale
+}
+
+test "a finished burst can remove its node"
+{
+    var scene = Scene.Create();
+    var e = ParticleEmitter.Sparks(Color.White());
+    e.RemoveWhenDone = true;
+    var node = scene.Add(Node.Particles("p", e));
+    scene.Update(1.0);
+    Assert.True(scene.Contains(node));   // nothing emitted yet: not done
+    scene.Burst(node, 20);
+    scene.Update(0.5);
+    Assert.True(scene.Contains(node));
+    scene.Update(0.5);
+    Assert.False(scene.Contains(node));
+}
+
+test "particles in the world stay behind, local ones move with the node"
+{
+    var renderer = Renderer2D.Create(16, 8);
+    var scene = Scene.Create();
+    var world = scene.Add(Node.Particles("w", _Still(ParticleSpace.World)).At(4.0, 4.0));
+    scene.Burst(world, 1);
+    scene.SetPosition(world, 12.0, 4.0);
+    renderer.Draw(scene);
+    Assert.Equal(_Red, _At(renderer, 4, 4));
+    Assert.Equal(_Black, _At(renderer, 12, 4));
+
+    var scene2 = Scene.Create();
+    var local = scene2.Add(Node.Particles("l", _Still(ParticleSpace.Local)).At(4.0, 4.0));
+    scene2.Burst(local, 1);
+    scene2.SetPosition(local, 12.0, 4.0);
+    scene2.SetOpacity(local, 1.0);
+    renderer.Draw(scene2);
+    Assert.Equal(_Black, _At(renderer, 4, 4));
+    Assert.Equal(_Red, _At(renderer, 12, 4));
+}
+
+test "the same seed gives the same particles"
+{
+    var a = ParticleEmitter.Sparks(Color.White()).Seeded(42);
+    var b = ParticleEmitter.Sparks(Color.White()).Seeded(42);
+    a.Emit(5, Matrix2D.Identity());
+    b.Emit(5, Matrix2D.Identity());
+    for (var i = 0; i < 5; i += 1)
+    {
+        Assert.True(_Near(a.Particles[i].Velocity.X, b.Particles[i].Velocity.X));
+        Assert.True(_Near(a.Particles[i].Life, b.Particles[i].Life));
+    }
+    var c = ParticleEmitter.Sparks(Color.White());
+    var d = ParticleEmitter.Sparks(Color.White());
+    c.Emit(1, Matrix2D.Identity());
+    d.Emit(1, Matrix2D.Identity());
+    Assert.False(_Near(c.Particles[0].Velocity.X, d.Particles[0].Velocity.X));   // each emitter has its own numbers
+}
+
+test "size and color change over the life"
+{
+    var e = ParticleEmitter.Create();
+    e.SizeStart = 2.0;
+    e.SizeEnd = 6.0;
+    e.ColorStart = Color.FromRgb(0x000000u);
+    e.ColorEnd = Color.FromRgb(0xFF0000u);
+    var p = Particle { Age = 0.5, Life = 1.0 };
+    Assert.True(_Near(4.0, e.SizeOf(p)));
+    Assert.True((int)e.ColorOf(p).R >= 127 && (int)e.ColorOf(p).R <= 128);
+}

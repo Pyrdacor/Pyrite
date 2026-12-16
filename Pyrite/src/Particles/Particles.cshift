@@ -1,0 +1,299 @@
+namespace Pyrite;
+
+/// How a [ParticleEmitter] draws its particles.
+enum ParticleShape : int32
+{
+    /// A filled square that turns with the particle's spin.
+    Square,
+    /// A filled circle.
+    Circle,
+    /// A part of an image (`Image`, `Source`), multiplied with the particle's color.
+    Image
+}
+
+/// Where the particles of a [ParticleEmitter] live once they are emitted.
+enum ParticleSpace : int32
+{
+    /// In the world: they stay behind when the emitter's node moves on (smoke, a trail, sparks).
+    World,
+    /// In the node's space: they move and turn with the node (a flame on a ship, a glow around a pickup).
+    Local
+}
+
+/// One particle: where it is, where it goes, how old it is.
+struct Particle
+{
+    /// The position: in the world or in the node's space ([ParticleEmitter.Space]).
+    Vector2 Position;
+    /// The speed in pixels a second.
+    Vector2 Velocity;
+    /// The rotation in radians.
+    double Rotation;
+    /// The turning speed in radians a second.
+    double Spin;
+    /// The seconds since it was emitted.
+    double Age;
+    /// The seconds it lives.
+    double Life;
+}
+
+/// A source of particles — sparks, smoke, dust, a flame — shown by a node ([Node.Particles], a [ParticlesVisual]).
+/// The scene moves its particles in `Scene.Update`: they are emitted at a rate (`Rate`, while `Emitting`) or all at
+/// once ([Scene.Burst]), fly with a speed in a spread of directions, fall with `Gravity`, slow down with `Drag`, and
+/// change size and color over their life.
+///
+/// ```
+/// var sparks = ParticleEmitter.Sparks(Color.FromRgb(0xFFD23Fu));
+/// var node = scene.Add(Node.Particles("sparks", sparks).At(x, y));
+/// scene.Burst(node, 30);
+/// ```
+///
+/// Copies of an emitter share their particles; the factories make new ones.
+struct ParticleEmitter
+{
+    /// The particles emitted each second while `Emitting` (0: only bursts).
+    double Rate;
+    /// Whether particles are emitted at `Rate`.
+    bool Emitting;
+    /// The most particles alive at once; more are not emitted.
+    int MaxParticles;
+    /// The shortest life of a particle in seconds.
+    double LifeMin;
+    /// The longest life of a particle in seconds.
+    double LifeMax;
+    /// The slowest start speed in pixels a second.
+    double SpeedMin;
+    /// The fastest start speed in pixels a second.
+    double SpeedMax;
+    /// The middle direction of the start speed in radians, in the node's space: 0 is to the right, `-Math.PI / 2` up.
+    double Direction;
+    /// The width of the fan of directions around `Direction` in radians: 0 a beam, `2 * Math.PI` all around.
+    double Spread;
+    /// The slowest turning speed in radians a second.
+    double SpinMin;
+    /// The fastest turning speed in radians a second.
+    double SpinMax;
+    /// The acceleration of every particle in pixels a second squared (down is positive y).
+    Vector2 Gravity;
+    /// The part of its speed a particle loses each second (0: none).
+    double Drag;
+    /// The size of the area the particles start in, centered on the node (zero: a point).
+    Vector2 Area;
+    /// The size of a particle when it is emitted, in pixels (the side of a square, the diameter of a circle, the width
+    /// of an image).
+    double SizeStart;
+    /// The size at the end of its life.
+    double SizeEnd;
+    /// The color when it is emitted.
+    Color ColorStart;
+    /// The color at the end of its life (a transparent one fades it out).
+    Color ColorEnd;
+    /// How the particles are drawn.
+    ParticleShape Shape;
+    /// The image of `ParticleShape.Image`.
+    Image Image;
+    /// The part of `Image` that a particle shows.
+    Rect Source;
+    /// Whether the particles stay in the world or move with the node.
+    ParticleSpace Space;
+    /// Removes the node once it emits no more and its last particle is gone (a burst that cleans up after itself).
+    bool RemoveWhenDone;
+    /// The particles that are alive (shared by copies of the emitter).
+    List<Particle> Particles;
+    /// @internal The random numbers of the emitter.
+    Random Random;
+    /// @internal The part of a particle owed by `Rate` from the frames before.
+    double Owed;
+    /// @internal Whether it has emitted a particle since it was made (for `RemoveWhenDone`).
+    bool HasEmitted;
+
+    /// An emitter that emits nothing on its own (bursts only): white squares of 2 pixels that live a second, fly 20
+    /// to 40 pixels a second in every direction and fade out.
+    static ParticleEmitter Create()
+    {
+        _particleSeed += 1;
+        return ParticleEmitter
+        {
+            MaxParticles = 1000,
+            LifeMin = 1.0,
+            LifeMax = 1.0,
+            SpeedMin = 20.0,
+            SpeedMax = 40.0,
+            Direction = -Math.PI / 2.0,
+            Spread = 2.0 * Math.PI,
+            SizeStart = 2.0,
+            SizeEnd = 2.0,
+            ColorStart = Color.White(),
+            ColorEnd = Color.White().WithAlpha(0),
+            Particles = List<Particle>.Create(),
+            Random = Random.Create((int64)_particleSeed * 7919),
+        };
+    }
+
+    /// Sparks of `color` for a burst: fast, in all directions, falling, getting smaller and darker.
+    static ParticleEmitter Sparks(Color color)
+    {
+        var e = Create();
+        e.LifeMin = 0.3;
+        e.LifeMax = 0.7;
+        e.SpeedMin = 40.0;
+        e.SpeedMax = 120.0;
+        e.Gravity = Vector2.Create(0.0, 160.0);
+        e.Drag = 1.5;
+        e.SizeStart = 2.0;
+        e.SizeEnd = 0.5;
+        e.ColorStart = color;
+        e.ColorEnd = color.Lerp(Color.Black(), 0.5).WithAlpha(0);
+        return e;
+    }
+
+    /// Smoke of `color` that rises slowly, grows and fades, emitted `rate` times a second.
+    static ParticleEmitter Smoke(Color color, double rate)
+    {
+        var e = Create();
+        e.Rate = rate;
+        e.Emitting = true;
+        e.LifeMin = 0.8;
+        e.LifeMax = 1.6;
+        e.SpeedMin = 6.0;
+        e.SpeedMax = 16.0;
+        e.Spread = Math.PI / 3.0;
+        e.SpinMin = -1.0;
+        e.SpinMax = 1.0;
+        e.Gravity = Vector2.Create(0.0, -10.0);
+        e.SizeStart = 2.0;
+        e.SizeEnd = 7.0;
+        e.ColorStart = color.WithAlpha(160);
+        e.ColorEnd = color.WithAlpha(0);
+        e.Shape = ParticleShape.Circle;
+        return e;
+    }
+
+    /// This emitter, drawing the part `source` of `image` (tinted with the particle's color) instead of squares.
+    ParticleEmitter WithImage(Image image, Rect source)
+    {
+        var e = this;
+        e.Shape = ParticleShape.Image;
+        e.Image = image;
+        e.Source = source;
+        return e;
+    }
+
+    /// This emitter with its own random numbers from `seed` (the same seed gives the same particles).
+    ParticleEmitter Seeded(int64 seed)
+    {
+        var e = this;
+        e.Random = Random.Create(seed);
+        return e;
+    }
+
+    /// The number of particles that are alive.
+    int Count()
+    {
+        return Particles.IsCreated() ? Particles.Count() : 0;
+    }
+
+    /// Whether it is done: it emits no more, it has emitted, and its last particle is gone.
+    bool IsDone()
+    {
+        return HasEmitted && Count() == 0 && !(Emitting && Rate > 0.0);
+    }
+
+    /// Emits `count` particles at once; `world` is the matrix of its node to the world (for `ParticleSpace.World`).
+    void Emit(int count, Matrix2D world)
+    {
+        if (!Particles.IsCreated())
+            Particles = List<Particle>.Create();
+        for (var i = 0; i < count && Particles.Count() < MaxParticles; i += 1)
+            Particles.Add(_New(world));
+        if (count > 0)
+            HasEmitted = true;
+    }
+
+    /// Lets `seconds` pass: moves and ages the particles, removes the dead ones, and emits at `Rate`; `world` is the
+    /// matrix of its node to the world.
+    void Update(double seconds, Matrix2D world)
+    {
+        if (!Particles.IsCreated())
+            Particles = List<Particle>.Create();
+        var keep = 0;
+        for (var i = 0; i < Particles.Count(); i += 1)
+        {
+            var p = Particles[i];
+            p.Age += seconds;
+            if (p.Age >= p.Life)
+                continue;
+            p.Velocity = p.Velocity.Add(Gravity.Scale(seconds)).Scale(Math.Max(0.0, 1.0 - Drag * seconds));
+            p.Position = p.Position.Add(p.Velocity.Scale(seconds));
+            p.Rotation += p.Spin * seconds;
+            Particles[keep] = p;
+            keep += 1;
+        }
+        while (Particles.Count() > keep)
+            Particles.RemoveAt(Particles.Count() - 1);
+        if (Emitting && Rate > 0.0)
+        {
+            Owed += Rate * seconds;
+            int count = (int)Math.Floor(Owed);
+            Owed -= (double)count;
+            Emit(count, world);
+        }
+    }
+
+    /// The size of `particle` at its age.
+    double SizeOf(const ref Particle particle)
+    {
+        return SizeStart + (SizeEnd - SizeStart) * _LifePart(particle);
+    }
+
+    /// The color of `particle` at its age.
+    Color ColorOf(const ref Particle particle)
+    {
+        return ColorStart.Lerp(ColorEnd, _LifePart(particle));
+    }
+
+    static double _LifePart(const ref Particle particle)
+    {
+        return particle.Life > 0.0 ? Math.Clamp(particle.Age / particle.Life, 0.0, 1.0) : 1.0;
+    }
+
+    Particle _New(Matrix2D world)
+    {
+        double angle = Direction + (Random.NextDouble() - 0.5) * Spread;
+        double speed = _Between(SpeedMin, SpeedMax);
+        var position = Vector2.Create((Random.NextDouble() - 0.5) * Area.X, (Random.NextDouble() - 0.5) * Area.Y);
+        var velocity = Vector2.Create(Math.Cos(angle) * speed, Math.Sin(angle) * speed);
+        if (Space == ParticleSpace.World)
+        {
+            // the direction turns with the node, the speed stays (a scaled node does not make faster particles)
+            position = world.Transform(position);
+            var turned = world.TransformVector(velocity);
+            double length = turned.Length();
+            velocity = length > 0.0 ? turned.Scale(speed / length) : turned;
+        }
+        return Particle
+        {
+            Position = position,
+            Velocity = velocity,
+            Rotation = Random.NextDouble() * 2.0 * Math.PI,
+            Spin = _Between(SpinMin, SpinMax),
+            Life = Math.Max(_Between(LifeMin, LifeMax), 0.0001),
+        };
+    }
+
+    double _Between(double min, double max)
+    {
+        return min + (max - min) * Random.NextDouble();
+    }
+}
+
+/// Particles of a [ParticleEmitter]: drawn by layer and in the order of the graph like any visual, tinted with the
+/// node.
+struct ParticlesVisual
+{
+    /// The emitter with its particles.
+    ParticleEmitter Emitter;
+}
+
+// every emitter gets its own random numbers
+int _particleSeed;

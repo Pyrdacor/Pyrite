@@ -105,6 +105,8 @@ struct PlatformScreen : IScreen<Screen>
         _Jump(actions, dt);
         var move = Map.Move(Body, Velocity.Scale(dt));
         Body = move.Box;
+        if (move.HitBottom && Velocity.Y > 150.0)
+            _Dust(); // a hard landing kicks up dust
         if (move.HitBottom || move.HitTop)
             Velocity.Y = 0.0;
         if (move.HitLeft || move.HitRight)
@@ -169,6 +171,13 @@ struct PlatformScreen : IScreen<Screen>
             {
                 // a collected coin turns to the front, floats up and fades out; the last tween removes it
                 Coins.RemoveAt(i);
+                var sparkle = ParticleEmitter.Sparks(Color.FromRgb(0xFFE36Bu));
+                sparkle.SpeedMin = 25.0;
+                sparkle.SpeedMax = 70.0;
+                sparkle.Gravity = Vector2.Create(0.0, 60.0);
+                sparkle.RemoveWhenDone = true;
+                var center = coin.Box.Center();
+                Scene.Burst(Scene.Add(Node.Particles("sparkle", sparkle).At(center.X, center.Y).OnLayer(3)), 14);
                 Scene.Start(Tween.ScaleTo(coin.Node, 1.4, 0.25).Eased(Ease.OutBack));
                 Scene.Start(Tween.MoveBy(coin.Node, Vector2.Create(0.0, -18.0), 0.5).Eased(Ease.OutQuad));
                 Scene.Start(Tween.FadeTo(coin.Node, 0.0, 0.5).Eased(Ease.InQuad).ThenRemove());
@@ -177,6 +186,28 @@ struct PlatformScreen : IScreen<Screen>
             // the coins spin: their width swings between full and nothing
             Scene.SetScale(coin.Node, Math.Cos(Time * 4.0 + coin.Box.X * 0.05), 1.0);
         }
+    }
+
+    void _Dust()
+    {
+        // a puff to both sides and up, from the width of the feet
+        var dust = ParticleEmitter.Create();
+        dust.LifeMin = 0.25;
+        dust.LifeMax = 0.5;
+        dust.SpeedMin = 15.0;
+        dust.SpeedMax = 45.0;
+        dust.Direction = -Math.PI / 2.0;
+        dust.Spread = Math.PI * 0.9;
+        dust.Gravity = Vector2.Create(0.0, 120.0);
+        dust.Drag = 3.0;
+        dust.Area = Vector2.Create(PlayerWidth, 0.0);
+        dust.SizeStart = 3.0;
+        dust.SizeEnd = 1.0;
+        dust.ColorStart = Color.FromRgb(0xE8DCC0u);
+        dust.ColorEnd = Color.FromRgb(0xE8DCC0u).WithAlpha(0);
+        dust.RemoveWhenDone = true;
+        var feet = Vector2.Create(Body.Center().X, Body.Bottom());
+        Scene.Burst(Scene.Add(Node.Particles("dust", dust).At(feet.X, feet.Y).OnLayer(3)), 20);
     }
 
     void _FollowPlayer(int width, int height)
