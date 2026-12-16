@@ -14,7 +14,7 @@ Build it with `cshiftc build Sandbox` and run `Sandbox/bin/Sandbox`.
 |---|---|---|
 | Title | an image font that pops up (a tween) and sways, a hint that pulses, rising embers (particles), a ring of turning squares, the theme music | `TitleScreen.cshift` |
 | Solar system | nested transformations (sun, planet, moon), a ship with a turret and a flame, a camera that follows, zooms and turns, a smoke trail behind the ship, an engine sound that follows the thrust, boxes with a fuse (a timer) that pop up, flash and explode in sparks, heard where they are on the screen | `LevelScreen.cshift` |
-| Courtyard | first-person 3D: a walled garden with a pool of rippling, flowing water, a platform with steps and a waving flag, pillars, trees and flickering lanterns (animated billboards), a house with a low room and a tall hall with a dais behind doors that slide up (the hall's is locked until five crystals are found), and a lift up to the hall's gallery; six crystals to find; a minimap | `CourtyardScreen.cshift` |
+| Courtyard | first-person 3D: a walled garden with a pool of rippling, flowing water, a platform with steps and a waving flag, pillars, trees and flickering lanterns (animated billboards), ducks that waddle about and run from the player (directional billboards from 8 sides), a house with a low room and a tall hall with a dais behind doors that slide up (the hall's is locked until five crystals are found), and a lift up to the hall's gallery; six crystals to find; a minimap | `CourtyardScreen.cshift` |
 | Platforms | a tile map from text, collision, an animated player, coins that sparkle and float away when collected, dust where a jump lands, a camera that stays inside the level, its own music that fades in, sounds for jumps, coins, landings and falls | `PlatformScreen.cshift` |
 
 ## Its keys
@@ -42,5 +42,5 @@ again — no rebuild, because a folder `assets` next to the program wins over th
 | `assets/level1.txt` | the platform level as text |
 | `assets/controls.txt` | the keys |
 | `assets/courtyard.txt` | the courtyard as text; its legend is in `CourtyardScreen.MakeMap` |
-| `assets/textures.png`, `sky.png`, `things.png`, `crystal.png` | the textures (with the lift's plate and three more pictures of the water), the sky and the billboards (with the lantern's flicker and the flag) of the courtyard |
+| `assets/textures.png`, `sky.png`, `things.png`, `crystal.png`, `duck.png` | the textures (with the lift's plate and three more pictures of the water), the sky and the billboards (with the lantern's flicker and the flag) of the courtyard; the duck from 5 sides in 3 frames, drawn from a small 3D model |
 | `assets/*.wav` | the sound effects (made once by a `Synth`) |

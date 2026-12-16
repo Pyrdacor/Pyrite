@@ -332,3 +332,68 @@ test "an animated billboard shows the frame of its time"
     Assert.Equal(4, b.Source.X);
     Assert.Equal(1, SpriteAnimation.Once("boom", [0, 1], 4.0).FrameAt(9.0));
 }
+
+test "a directional sprite shows the side that faces the viewer"
+{
+    var sheet = SpriteSheet.Create(Image.Create(16, 2), 2, 1);
+    var views = DirectionalSprite.Create(sheet, 8, false);
+    var here = Vector2.Create(0.0, 0.0);
+    // looking east (0): seen from the east its front, from the south (clockwise) its right, then its back, its left
+    Assert.Equal(0, views.Side(here, 0.0, Vector2.Create(5.0, 0.0)));
+    Assert.Equal(0, views.Side(here, 0.0, Vector2.Create(5.0, -0.5)));
+    Assert.Equal(1, views.Side(here, 0.0, Vector2.Create(5.0, 5.0)));
+    Assert.Equal(2, views.Side(here, 0.0, Vector2.Create(0.0, 5.0)));
+    Assert.Equal(4, views.Side(here, 0.0, Vector2.Create(-5.0, 0.0)));
+    Assert.Equal(6, views.Side(here, 0.0, Vector2.Create(0.0, -5.0)));
+    Assert.Equal(7, views.Side(here, 0.0, Vector2.Create(5.0, -5.0)));
+    // turned to the south, the viewer in the south sees its front
+    Assert.Equal(0, views.Side(here, Math.PI / 2.0, Vector2.Create(0.0, 5.0)));
+    Assert.Equal(4, views.Side(here, -Math.PI / 2.0, Vector2.Create(0.0, 5.0)));
+    Assert.Equal(8, views.Columns());
+    // mirrored: 5 columns, the left sides are the right ones flipped
+    var five = DirectionalSprite.Create(SpriteSheet.Create(Image.Create(10, 2), 2, 1), 8, true);
+    Assert.Equal(5, five.Columns());
+    Assert.Equal(3, five.Column(3));
+    Assert.False(five.IsMirrored(4));
+    Assert.Equal(2, five.Column(6));
+    Assert.True(five.IsMirrored(6));
+    Assert.Equal(1, five.Column(7));
+    // the frame is the row
+    var b = Billboard.Directional(five, 1, 0.0, here, 0.0, 1.0, 1.0);
+    var seen = b.Seen(Vector2.Create(0.0, -5.0));   // its left side: column 2 mirrored
+    Assert.Equal(4, seen.Source.X);
+    Assert.Equal(1, seen.Source.Y);
+    Assert.True(seen.Mirrored);
+    Assert.Equal(6, b.SideFrom(Vector2.Create(0.0, -5.0)));
+    Assert.Equal(0, Billboard.Create(sheet, 0, here, 0.0, 1.0, 1.0).SideFrom(Vector2.Create(0.0, -5.0)));
+}
+
+test "the raycaster draws the side of a directional billboard that faces the camera"
+{
+    var map = _Corridor("#....#");
+    // 5 columns of 2 x 1 pixels: the front white, the right side magenta | cyan, the back yellow
+    var image = Image.Create(10, 1);
+    image.SetPixel(0, 0, Color.White());
+    image.SetPixel(1, 0, Color.White());
+    image.SetPixel(4, 0, Color.FromRgb(255, 0, 255));
+    image.SetPixel(5, 0, Color.FromRgb(0, 255, 255));
+    image.SetPixel(8, 0, Color.FromRgb(255, 255, 0));
+    image.SetPixel(9, 0, Color.FromRgb(255, 255, 0));
+    var views = DirectionalSprite.Create(SpriteSheet.Create(image, 2, 1), 8, true);
+    var at = Vector2.Create(3.5, 1.5);
+    // the camera looks east from the west
+    Billboard[] front = [Billboard.Directional(views, 0, Math.PI, at, 0.0, 0.5, 0.8)];
+    Assert.Equal(_Rgb(255, 255, 255), _Look(map, front).GetArgb(32, 24));
+    Billboard[] back = [Billboard.Directional(views, 0, 0.0, at, 0.0, 0.5, 0.8)];
+    Assert.Equal(_Rgb(255, 255, 0), _Look(map, back).GetArgb(32, 24));
+    // facing south: its right side, magenta on the left of the picture
+    Billboard[] right = [Billboard.Directional(views, 0, Math.PI / 2.0, at, 0.0, 0.5, 0.8)];
+    var picture = _Look(map, right);
+    Assert.Equal(_Rgb(255, 0, 255), picture.GetArgb(29, 24));
+    Assert.Equal(_Rgb(0, 255, 255), picture.GetArgb(35, 24));
+    // facing north: its left side, the right one mirrored
+    Billboard[] left = [Billboard.Directional(views, 0, -Math.PI / 2.0, at, 0.0, 0.5, 0.8)];
+    picture = _Look(map, left);
+    Assert.Equal(_Rgb(0, 255, 255), picture.GetArgb(29, 24));
+    Assert.Equal(_Rgb(255, 0, 255), picture.GetArgb(35, 24));
+}

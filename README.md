@@ -9,7 +9,7 @@ first-person 3D view in the style of the early 90s (a raycaster).
 **Documentation:** [pyrdacor.github.io/Pyrite](https://pyrdacor.github.io/Pyrite/) — a guide and the API reference.
 
 The 3D view is a raycaster: a grid of cells, each with its own floor and ceiling height (steps, platforms, pools, low
-doorways, open sky), textures, fog, doors and lifts, animated textures, and billboards for things.
+doorways, open sky), textures, fog, doors and lifts, animated textures, and billboards for things that can show the side facing the camera.
 
 ## Layout
 

@@ -91,6 +91,28 @@ behind; half-transparent ones blend. `Billboard.Animated` takes the frame that a
 [below](#animated-textures-and-billboards)). `WithFrame` switches the frame, `Mirrored` flips it, and `Hidden` leaves it
 out. Pass all billboards to `Render` each frame; it sorts them itself.
 
+### Billboards that turn
+
+A thing that walks about looks odd if it always shows its front. A
+[`DirectionalSprite`](../../reference/raycasting/directionalsprite/) has pictures of it from several sides, and the
+renderer shows the side that faces the camera: its back when it walks away, its side when it walks past.
+
+```cshift
+// duck.png: a column for each side, a row for each frame (standing, two steps)
+var duck = DirectionalSprite.Create(art.Duck, 8, true);
+var waddle = SpriteAnimation.Looping("walk", [1, 0, 2, 0], 8.0);
+billboards.Add(Billboard.Directional(duck, waddle, time, facing, position, floor, 0.42, 0.42));
+```
+
+`facing` is the angle the thing looks at, like `Camera3D.Angle`. Column `i` of the sheet shows it from `i` steps
+clockwise around it (seen from above), starting at its front. With 8 directions that is: front, front right, right,
+back right, back, back left, left, front left. Its right side shows it looking to the right of the picture. With
+`mirrored` set to `true`, the sheet has only the 5 columns from the front to the back, and the left sides are the
+right ones flipped, as in the games of the 90s. 4 or 16 directions work the same way.
+
+`billboard.SideFrom(viewer)` tells which side someone sees, for example to know whether a guard sees the player
+coming from behind. `billboard.Seen(viewer)` is the copy with that picture.
+
 ## Moving and looking
 
 ```cshift
@@ -215,6 +237,9 @@ flicker together:
 var flicker = SpriteAnimation.Looping("flicker", [2, 3, 2, 2, 4, 2], 9.0);
 billboards.Add(Billboard.Animated(art.Things, flicker, time + phase, position, floor, 0.6, 0.9));
 ```
+
+Directional billboards take an animation the same way (see [above](#billboards-that-turn)): its frames are the rows
+of the sheet.
 
 ## Good to know
 

@@ -19,8 +19,27 @@ struct Prop
     double Phase;
 }
 
+/// A duck that waddles about the courtyard, and runs from the player: a directional billboard, so that it shows its
+/// side, its back or its front, as it turns.
+struct Duck
+{
+    Vector2 Position;
+    /// Where it looks.
+    double Facing;
+    /// Where it wants to go.
+    double Heading;
+    /// How fast it walks; 0 while it stands.
+    double Speed;
+    /// The seconds until it decides again.
+    double Timer;
+    /// How far it is in its walk.
+    double Time;
+    /// The seconds until it may quack again.
+    double QuackTimer;
+}
+
 /// The courtyard: a first-person 3D view (the raycaster) of a walled garden with a pool of rippling water, a
-/// platform with steps and a flag, pillars, trees and flickering lanterns, and a house with a low room and a tall
+/// platform with steps and a flag, pillars, trees, flickering lanterns and ducks, and a house with a low room and a tall
 /// hall, whose gallery a lift goes up to. Six crystals lie about.
 struct CourtyardScreen : IScreen<Screen>
 {
@@ -50,6 +69,9 @@ struct CourtyardScreen : IScreen<Screen>
     List<Gem> Gems;
     int Found;
     List<Prop> Props;
+    List<Duck> Ducks;
+    DirectionalSprite DuckViews;
+    Random Dice;
     List<Vector2> Obstacles;
     uint32[] MapColors;
     int DoorAhead;
@@ -74,7 +96,7 @@ struct CourtyardScreen : IScreen<Screen>
         var legend = Dictionary<char, GridCell>.Create();
         legend.Set('#', GridCell.Wall(0));
         legend.Set('B', GridCell.Wall(1));
-        foreach (var c in ".PoTbL")
+        foreach (var c in ".PoTbLu")
             legend.Set(c, grass);
         legend.Set(',', GridCell.Open(0.0, 1.3, 6, 0));
         legend.Set('w', water);
@@ -135,6 +157,7 @@ struct CourtyardScreen : IScreen<Screen>
         var rows = art.Courtyard;
         var gems = List<Gem>.Create();
         var props = List<Prop>.Create();
+        var ducks = List<Duck>.Create();
         var obstacles = List<Vector2>.Create();
         var start = Vector2.Create(1.5, 1.5);
         for (var y = 0; y < rows.Length; y += 1)
@@ -164,6 +187,10 @@ struct CourtyardScreen : IScreen<Screen>
                     props.Add(_Prop(center, floor, 0.6, 0.9, flicker, (double)x * 0.37));
                     obstacles.Add(center);
                     break;
+                case 'u':
+                    double look = (double)(x * 7 + y * 3) * 0.9;
+                    ducks.Add(Duck { Position = center, Facing = look, Heading = look, Timer = 0.5 + (double)(x % 3) });
+                    break;
                 case 'f':
                     // the flag stands at the corner of the platform, so that its cloth hangs over it
                     var pole = Vector2.Create((double)x + 0.25, (double)y + 0.25);
@@ -185,6 +212,9 @@ struct CourtyardScreen : IScreen<Screen>
             Angle = -Math.PI / 2.0,   // north, towards the pool and the platform
             Gems = gems,
             Props = props,
+            Ducks = ducks,
+            DuckViews = DirectionalSprite.Create(art.Duck, 8, true),
+            Dice = Random.Create(),
             Obstacles = obstacles,
             MapColors = colors,
             DoorAhead = -1,
@@ -231,6 +261,7 @@ struct CourtyardScreen : IScreen<Screen>
         double target = Feet + Eye + 0.015 * Math.Sin(Bob);
         ViewZ += (target - ViewZ) * Math.Min(1.0, dt * 18.0);
         _Collect(frame.Audio);
+        _Ducks(frame.Audio, dt);
         _Machines(actions, frame.Audio, dt);
         MessageTime = Math.Max(0.0, MessageTime - dt);
     }
@@ -242,6 +273,13 @@ struct CourtyardScreen : IScreen<Screen>
         var billboards = List<Billboard>.Create();
         foreach (var prop in Props)
             billboards.Add(Billboard.Animated(Art.Things, prop.Animation, Time + prop.Phase, prop.Position, prop.Floor, prop.Width, prop.Height));
+        // the ducks show the side that faces the camera; the rows of their sheet are standing and two steps
+        var waddle = SpriteAnimation.Looping("walk", [1, 0, 2, 0], 8.0);
+        foreach (var duck in Ducks)
+        {
+            int row = duck.Speed > 0.0 ? waddle.FrameAt(duck.Time) : 0;
+            billboards.Add(Billboard.Directional(DuckViews, row, duck.Facing, duck.Position, 0.0, 0.42, 0.42));
+        }
         var turning = SpriteAnimation.Looping("turn", SpriteAnimation.Range(0, 4), 8.0);
         for (var i = 0; i < Gems.Count(); i += 1)
         {
@@ -349,6 +387,109 @@ struct CourtyardScreen : IScreen<Screen>
                 _Say("The hall is open");
             }
         }
+    }
+
+    // ---- the ducks ----
+
+    const double DuckRadius = 0.15;
+    const double DuckWalk = 0.45;
+    const double DuckRun = 1.3;
+
+    void _Ducks(Mixer audio, double dt)
+    {
+        for (var i = 0; i < Ducks.Count(); i += 1)
+        {
+            var duck = Ducks[i];
+            duck.Timer -= dt;
+            duck.QuackTimer -= dt;
+            var away = duck.Position.Subtract(Position);
+            if (away.Length() < 1.5 && Feet < 0.5)
+            {
+                // the player comes near: run away, with a quack when it starts
+                if (duck.Speed < DuckRun && duck.QuackTimer <= 0.0)
+                {
+                    _Sound(audio, duck.Position, Art.Sounds.Quack, 0.9 + 0.25 * Dice.NextDouble(), 0.8);
+                    duck.QuackTimer = 1.2 + Dice.NextDouble();
+                }
+                // (it keeps its way for a moment, so that it can turn out of a corner)
+                if (duck.Speed < DuckRun || duck.Timer <= 0.0)
+                {
+                    duck.Heading = Math.Atan2(away.Y, away.X) + (Dice.NextDouble() - 0.5) * 0.6;
+                    duck.Timer = 0.8;
+                }
+                duck.Speed = DuckRun;
+            }
+            else if (duck.Timer <= 0.0)
+            {
+                // wander a little, or stand for a while, and quack now and then
+                if (Dice.NextDouble() < 0.6)
+                {
+                    duck.Heading = duck.Facing + (Dice.NextDouble() * 2.0 - 1.0) * 1.6;
+                    duck.Speed = DuckWalk;
+                    duck.Timer = 1.5 + 2.5 * Dice.NextDouble();
+                }
+                else
+                {
+                    duck.Speed = 0.0;
+                    duck.Timer = 1.0 + 2.0 * Dice.NextDouble();
+                    if (Dice.NextDouble() < 0.25 && duck.QuackTimer <= 0.0)
+                    {
+                        _Sound(audio, duck.Position, Art.Sounds.Quack, 0.9 + 0.25 * Dice.NextDouble(), 0.5);
+                        duck.QuackTimer = 2.0;
+                    }
+                }
+            }
+            // it turns towards where it wants to go, and walks where it looks
+            double turn = _Wrap(duck.Heading - duck.Facing);
+            double most = (duck.Speed > DuckWalk ? 7.0 : 3.0) * dt;
+            duck.Facing = _Wrap(duck.Facing + Math.Clamp(turn, -most, most));
+            if (duck.Speed > 0.0)
+            {
+                duck.Time += dt * Math.Max(duck.Speed / DuckWalk, 1.0) * 0.8;
+                var delta = Vector2.Create(Math.Cos(duck.Facing), Math.Sin(duck.Facing)).Scale(duck.Speed * dt);
+                var next = Map.Move(duck.Position, delta, DuckRadius, 0.0, 0.4, 0.05);
+                if (_DuckMayStand(next, i) && next.Subtract(duck.Position).Length() > delta.Length() * 0.3)
+                    duck.Position = next;
+                else
+                    duck.Heading = duck.Facing + Math.PI * (0.6 + 0.8 * Dice.NextDouble());   // blocked: turn about
+            }
+            Ducks[i] = duck;
+        }
+    }
+
+    // whether the duck `index` may stand at `p`: on the dry, level ground (not in the pool, not on a step), away from
+    // trees, lanterns, the player and the other ducks
+    bool _DuckMayStand(Vector2 p, int index)
+    {
+        for (var dy = -1; dy <= 1; dy += 2)
+        {
+            for (var dx = -1; dx <= 1; dx += 2)
+            {
+                var cell = Map.At(Vector2.Create(p.X + (double)dx * DuckRadius, p.Y + (double)dy * DuckRadius));
+                if (cell.IsClosed() || cell.Floor != 0.0)
+                    return false;
+            }
+        }
+        foreach (var obstacle in Obstacles)
+        {
+            if (p.Subtract(obstacle).Length() < 0.3)
+                return false;
+        }
+        if (p.Subtract(Position).Length() < Radius + DuckRadius && Feet < 0.5)
+            return false;
+        for (var j = 0; j < Ducks.Count(); j += 1)
+        {
+            if (j != index && p.Subtract(Ducks[j].Position).Length() < DuckRadius * 2.0)
+                return false;
+        }
+        return true;
+    }
+
+    // `angle` turned into -pi..pi
+    static double _Wrap(double angle)
+    {
+        double turn = Math.PI * 2.0;
+        return angle - Math.Floor((angle + Math.PI) / turn) * turn;
     }
 
     // ---- the doors and the lift ----
@@ -465,6 +606,8 @@ struct CourtyardScreen : IScreen<Screen>
                 canvas.FillRect(Rect.Create(left + x * size, top + y * size, size, size), color.WithAlpha(210));
             }
         }
+        foreach (var duck in Ducks)
+            canvas.FillRect(Rect.Create(left + (int)(duck.Position.X * (double)size), top + (int)(duck.Position.Y * (double)size), 1, 1), Color.White());
         foreach (var gem in Gems)
         {
             if (!gem.Found)

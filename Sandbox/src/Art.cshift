@@ -14,14 +14,17 @@ struct Art
     InputMap<Action> Controls;
     /// The sound effects and the music.
     SoundBank Sounds;
-    /// The textures of the courtyard, 32 x 32: stone, brick, grass, planks, ceiling, water, tiles, mossy stone.
+    /// The textures of the courtyard, 32 x 32: stone, brick, grass, planks, ceiling, water, tiles, mossy stone, door,
+    /// lift plate, and three more pictures of the water.
     SpriteSheet Textures;
     /// The sky around the courtyard.
     Image Sky;
-    /// The things in the courtyard, 32 x 48: a tree, a bush, a lantern.
+    /// The things in the courtyard, 32 x 48: a tree, a bush, a lantern in 3 frames, a flag in 4.
     SpriteSheet Things;
     /// A crystal that turns, 4 frames of 16 x 24.
     SpriteSheet Crystal;
+    /// A duck from 5 sides (front to back; the others are mirrored), 32 x 32: a row standing, two rows of steps.
+    SpriteSheet Duck;
     /// The rows of the courtyard.
     string[] Courtyard;
     /// The courtyard as a map for the raycaster.
@@ -51,6 +54,7 @@ struct Art
             Sky = sky,
             Things = try assets.LoadSheet("things.png", 32, 48),
             Crystal = try assets.LoadSheet("crystal.png", 16, 24),
+            Duck = try assets.LoadSheet("duck.png", 32, 32),
             Courtyard = courtyard,
             CourtyardMap = try CourtyardScreen.MakeMap(courtyard, textures, sky),
         };

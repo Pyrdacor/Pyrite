@@ -2,6 +2,8 @@ namespace Pyrite;
 
 /// A flat picture that stands upright on a [GridMap] and always faces the camera: a tree, a lamp, a crystal, a
 /// monster. The [Raycaster] draws it with the walls in front of it covering it, and fades it into the fog like them.
+/// A directional one ([Billboard.Directional]) has pictures from several sides and shows the one that faces the
+/// camera.
 struct Billboard
 {
     /// The middle of its foot on the map.
@@ -20,6 +22,12 @@ struct Billboard
     bool Mirrored;
     /// Whether it is left out.
     bool Hidden;
+    /// Its pictures from several sides, for a directional one; `Views.Directions` is 0 for one with a single picture.
+    DirectionalSprite Views;
+    /// The frame (row of `Views`) it shows, for a directional one.
+    int Frame;
+    /// The angle it looks at (radians, as [Camera3D.Angle]), for a directional one.
+    double Facing;
 
     /// `image` at `position` with its foot at `z`, `width` x `height` cells large.
     static Billboard Create(Image image, Vector2 position, double z, double width, double height)
@@ -48,6 +56,60 @@ struct Billboard
                               double width, double height)
     {
         return Create(sheet, animation.FrameAt(time), position, z, width, height);
+    }
+
+    /// The frame `frame` of `views` at `position` with its foot at `z`, `width` x `height` cells large, looking at the
+    /// angle `facing`: the [Raycaster] shows the side that faces the camera.
+    static Billboard Directional(DirectionalSprite views, int frame, double facing, Vector2 position, double z,
+                                 double width, double height)
+    {
+        var billboard = Billboard
+        {
+            Position = position,
+            Z = z,
+            Width = width,
+            Height = height,
+            Image = views.Sheet.Image,
+            Source = views.Frame(frame, 0),
+            Views = views,
+            Frame = frame,
+            Facing = facing,
+        };
+        return billboard;
+    }
+
+    /// The frame of `animation` (rows of `views`) `time` seconds after its start, at `position` with its foot at `z`,
+    /// `width` x `height` cells large, looking at the angle `facing`: a monster that walks about.
+    static Billboard Directional(DirectionalSprite views, SpriteAnimation animation, double time, double facing,
+                                 Vector2 position, double z, double width, double height)
+    {
+        return Directional(views, animation.FrameAt(time), facing, position, z, width, height);
+    }
+
+    /// Whether it has pictures from several sides.
+    bool IsDirectional()
+    {
+        return Views.Directions > 0;
+    }
+
+    /// The side of it that `viewer` sees: 0 for its front, counting clockwise (from above); 0 for one that is not
+    /// directional.
+    int SideFrom(Vector2 viewer)
+    {
+        return IsDirectional() ? Views.Side(Position, Facing, viewer) : 0;
+    }
+
+    /// A copy with the picture that `viewer` sees (the [Raycaster] does this itself): the side that faces `viewer`,
+    /// mirrored if the sheet does not have it.
+    Billboard Seen(Vector2 viewer)
+    {
+        if (!IsDirectional())
+            return this;
+        int side = Views.Side(Position, Facing, viewer);
+        var copy = this;
+        copy.Source = Views.Frame(Frame, side);
+        copy.Mirrored = Mirrored != Views.IsMirrored(side);
+        return copy;
     }
 
     /// A copy that shows the frame `frame` of `sheet` (an animation).
@@ -467,7 +529,7 @@ struct Raycaster
         }
         foreach (var index in order)
         {
-            var b = billboards[index];
+            var b = billboards[index].Seen(camera.Position);
             double depth = depths[index];
             double scale = f.Focal / depth;
             double center = (double)f.Width / 2.0 + b.Position.Subtract(camera.Position).Dot(right) * scale;

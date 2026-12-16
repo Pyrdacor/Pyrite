@@ -68,6 +68,9 @@ generated from the `///` comments (`cshiftc doc` rejects `@error` with free text
   floor on it, so riding down does not hop). `Update` returns `MapEvent`s (doors and lifts) only for changes it makes
   itself (the game plays the sound for its own `ToggleDoor`/`ToggleLift`). Texture animations (`AnimateTexture`, whose
   frames are other texture indices; `ScrollTexture`) run on `GridMap.Time`; the renderer resolves them once a frame.
+  Directional billboards: `DirectionalSprite` (sheet column = side clockwise from the front, row = frame; `mirrored`
+  keeps front..back only); the renderer picks the side from the camera position (`Billboard.Seen`). The Sandbox's
+  `duck.png` is rendered from an ellipsoid model by the scratch program, and `quack.wav` made with `Synth`.
   The renderer narrows the open rows of each column (floor spans set the bottom, ceiling spans and lintels the top;
   open-sky ceilings do not, so tall things show above low walls) and keeps a depth per pixel for billboards. The fog
   takes the cell's light. Pillars that should rise above the walls are raised floors (`Open(1.8, 2.0, ...)`), not
@@ -78,4 +81,4 @@ generated from the `///` comments (`cshiftc doc` rejects `@error` with free text
 
 ## Plans
 
-- 3D next steps: directional billboards (8 angles), a 2D scene as HUD over the 3D view.
+- 3D next steps: a 2D scene as HUD over the 3D view.

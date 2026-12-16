@@ -20,6 +20,8 @@ struct SoundBank
     Sound Fall;
     /// A door of the courtyard slides up or down.
     Sound Door;
+    /// A duck of the courtyard quacks.
+    Sound Quack;
     /// The music of the title and the solar system.
     Sound Theme;
     /// The music of the platform level.
@@ -39,6 +41,7 @@ struct SoundBank
             Land = try assets.LoadSound("land.wav"),
             Fall = try assets.LoadSound("fall.wav"),
             Door = try assets.LoadSound("door.wav"),
+            Quack = try assets.LoadSound("quack.wav"),
             Theme = try Theme(),
             Platforms = try PlatformTheme(),
         };

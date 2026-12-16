@@ -1,0 +1,72 @@
+namespace Pyrite;
+
+/// Pictures of a thing from several sides, for a [Billboard] that turns: a monster, a duck, a car. The camera sees
+/// the side that faces it, so a thing that walks away shows its back, one that walks past shows its side.
+///
+/// The [SpriteSheet] has a column for each side and a row for each frame of animation. Column `i` shows the thing as
+/// seen from `i` steps clockwise around it (from above: to its right), starting at its front: with 8 directions the
+/// columns are front, front right, right, back right, back, back left, left, front left. With `mirrored`, the sheet
+/// holds only the columns from the front to the back (5 of 8), and the others are those mirrored, as in the games of
+/// the 90s.
+///
+/// ```
+/// var duck = DirectionalSprite.Create(art.Duck, 8, true);   // 5 columns, a row per frame of the walk
+/// billboards.Add(Billboard.Directional(duck, walking, time, angle, position, floor, 0.45, 0.45));
+/// ```
+struct DirectionalSprite
+{
+    /// The pictures: a column for each side, a row for each frame.
+    SpriteSheet Sheet;
+    /// How many sides it is seen from (8, or 4, or 16); 0: not directional.
+    int Directions;
+    /// Whether the sheet holds only the sides from the front to the back, and the rest are mirrored.
+    bool Mirrored;
+
+    /// The pictures of `sheet` from `directions` sides; `mirrored`: from the front to the back only.
+    static DirectionalSprite Create(SpriteSheet sheet, int directions, bool mirrored)
+    {
+        return DirectionalSprite { Sheet = sheet, Directions = Math.Max(directions, 1), Mirrored = mirrored };
+    }
+
+    /// How many columns of pictures a frame has: `Directions`, or half of them and one more when mirrored.
+    int Columns()
+    {
+        return Mirrored ? Directions / 2 + 1 : Directions;
+    }
+
+    /// The side that is seen of a thing at `position` that looks at the angle `facing` (radians, as
+    /// [Camera3D.Angle]), from `viewer`: 0 for its front, counting clockwise around it (from above).
+    int Side(Vector2 position, double facing, Vector2 viewer)
+    {
+        if (Directions <= 1)
+            return 0;
+        var toViewer = viewer.Subtract(position);
+        if (toViewer.Length() == 0.0)
+            return 0;
+        double turn = Math.PI * 2.0;
+        double angle = Math.Atan2(toViewer.Y, toViewer.X) - facing;
+        angle -= Math.Floor(angle / turn) * turn;
+        int side = (int)Math.Floor(angle / (turn / (double)Directions) + 0.5);
+        return side % Directions;
+    }
+
+    /// The column of the sheet that shows the side `side`.
+    int Column(int side)
+    {
+        if (Mirrored && side > Directions / 2)
+            return Directions - side;
+        return side;
+    }
+
+    /// Whether the side `side` is a mirrored picture.
+    bool IsMirrored(int side)
+    {
+        return Mirrored && side > Directions / 2;
+    }
+
+    /// The rectangle of the sheet that shows the frame `frame` from the side `side`.
+    Rect Frame(int frame, int side)
+    {
+        return Sheet.Frame(Column(side), frame);
+    }
+}
