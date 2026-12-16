@@ -1,0 +1,164 @@
+namespace Pyrite;
+
+// textures of one color each: 0 red walls, 1 green floor, 2 blue ceiling, 3 yellow steps, 4 gray step tops
+GridMap _Corridor(string middle)
+{
+    var legend = Dictionary<char, GridCell>.Create();
+    legend.Set('#', GridCell.Wall(0));
+    legend.Set('.', GridCell.Room(0.0, 1.0, 1, 2, 0));
+    legend.Set('=', GridCell.Room(0.3, 1.0, 4, 2, 3));
+    legend.Set('o', GridCell.Open(0.0, 1.0, 1, 0));
+    string[] rows = ["######", middle, "######"];
+    GridMap map;
+    if (GridMap.FromRows(rows, legend) is GridMap made)
+        map = made;
+    else
+    {
+        Assert.Fail("the map is made");
+        return GridMap.Create(1, 1, GridCell.Wall(0));
+    }
+    map.AddTexture(Image.Create(1, 1, Color.FromRgb(255, 0, 0)));
+    map.AddTexture(Image.Create(1, 1, Color.FromRgb(0, 255, 0)));
+    map.AddTexture(Image.Create(1, 1, Color.FromRgb(0, 0, 255)));
+    map.AddTexture(Image.Create(1, 1, Color.FromRgb(255, 255, 0)));
+    map.AddTexture(Image.Create(1, 1, Color.FromRgb(128, 128, 128)));
+    return map;
+}
+
+// the picture of a camera in the middle of cell 1 of the corridor, looking east along it, the eye at 0.5
+Image _Look(const ref GridMap map, ReadOnlySlice<Billboard> billboards)
+{
+    var picture = Image.Create(64, 48);
+    var raycaster = Raycaster.Create();
+    raycaster.Render(picture, map, Camera3D.Create(Vector2.Create(1.5, 1.5), 0.5, 0.0), billboards);
+    return picture;
+}
+
+uint32 _Rgb(int r, int g, int b)
+{
+    return Color.FromRgb(r, g, b).ToArgb();
+}
+
+test "a wall ahead, the ceiling above and the floor below"
+{
+    var map = _Corridor("#....#");
+    var picture = Image.Create(64, 48);
+    var raycaster = Raycaster.Create();
+    raycaster.Render(picture, map, Camera3D.Create(Vector2.Create(1.5, 1.5), 0.5, 0.0), new Billboard[0]);
+    // the wall at x = 5 is 3.5 cells away: rows 17 to 30 around the horizon at 24
+    Assert.Equal(_Rgb(255, 0, 0), picture.GetArgb(32, 24));
+    Assert.Equal(_Rgb(255, 0, 0), picture.GetArgb(32, 17));
+    Assert.Equal(_Rgb(255, 0, 0), picture.GetArgb(32, 30));
+    Assert.Equal(_Rgb(0, 0, 255), picture.GetArgb(32, 16));
+    Assert.Equal(_Rgb(0, 255, 0), picture.GetArgb(32, 31));
+    Assert.Equal(_Rgb(0, 0, 255), picture.GetArgb(32, 0));
+    Assert.Equal(_Rgb(0, 255, 0), picture.GetArgb(32, 47));
+    Assert.True(Math.Abs(raycaster.DepthAt(32, 24) - 3.5) < 0.001);
+}
+
+test "a step shows its side and its top and hides the floor behind it"
+{
+    var map = _Corridor("#..=.#");
+    var picture = _Look(map, new Billboard[0]);
+    Assert.Equal(_Rgb(255, 0, 0), picture.GetArgb(32, 20));        // the far wall above the step
+    Assert.Equal(_Rgb(128, 128, 128), picture.GetArgb(32, 29));    // the top of the step
+    Assert.Equal(_Rgb(255, 255, 0), picture.GetArgb(32, 35));      // its side
+    Assert.Equal(_Rgb(0, 255, 0), picture.GetArgb(32, 45));        // the floor in front of it
+}
+
+test "open cells show the sky and fog fades the far wall"
+{
+    var map = _Corridor("#oooo#");
+    map.SkyColor = Color.FromRgb(10, 20, 30);
+    map.FogColor = Color.FromRgb(10, 20, 30);
+    var picture = _Look(map, new Billboard[0]);
+    Assert.Equal(_Rgb(10, 20, 30), picture.GetArgb(32, 0));
+    Assert.Equal(_Rgb(255, 0, 0), picture.GetArgb(32, 24));
+
+    map.FogColor = Color.FromRgb(0, 0, 255);
+    map.FogDistance = 7.0;   // the wall is halfway into the fog
+    var foggy = _Look(map, new Billboard[0]).GetPixel(32, 24);
+    Assert.True(Math.Abs(foggy.R - 127) <= 1);
+    Assert.True(Math.Abs(foggy.B - 127) <= 1);
+}
+
+test "billboards stand in front of walls and behind them"
+{
+    var map = _Corridor("#....#");
+    var white = Image.Create(4, 4, Color.White());
+    Billboard[] near = [Billboard.Create(white, Vector2.Create(3.5, 1.5), 0.0, 0.5, 0.8)];
+    Assert.Equal(_Rgb(255, 255, 255), _Look(map, near).GetArgb(32, 24));
+    // one inside the wall is behind it
+    Billboard[] hidden = [Billboard.Create(white, Vector2.Create(5.5, 1.5), 0.0, 0.5, 0.8)];
+    Assert.Equal(_Rgb(255, 0, 0), _Look(map, hidden).GetArgb(32, 24));
+    // transparent pixels show what is behind
+    var clear = Image.Create(4, 4);
+    Billboard[] glass = [Billboard.Create(clear, Vector2.Create(3.5, 1.5), 0.0, 0.5, 0.8)];
+    Assert.Equal(_Rgb(255, 0, 0), _Look(map, glass).GetArgb(32, 24));
+}
+
+test "a body slides along walls, climbs small steps and ducks under nothing"
+{
+    var map = _Corridor("#..=.#");
+    // into the wall to the north: it stops at its radius
+    var p = map.Move(Vector2.Create(1.5, 1.5), Vector2.Create(0.0, -0.4), 0.25, 0.0, 0.7, 0.35);
+    Assert.True(Math.Abs(p.Y - 1.25) < 0.001);
+    // diagonally into it: it slides along
+    p = map.Move(Vector2.Create(1.5, 1.5), Vector2.Create(0.2, -0.4), 0.25, 0.0, 0.7, 0.35);
+    Assert.True(Math.Abs(p.X - 1.7) < 0.001);
+    // a step of 0.3 is fine with 0.35, not with 0.2
+    p = map.Move(Vector2.Create(2.5, 1.5), Vector2.Create(0.4, 0.0), 0.25, 0.0, 0.7, 0.35);
+    Assert.True(Math.Abs(p.X - 2.9) < 0.001);
+    p = map.Move(Vector2.Create(2.5, 1.5), Vector2.Create(0.4, 0.0), 0.25, 0.0, 0.7, 0.2);
+    Assert.True(Math.Abs(p.X - 2.75) < 0.001);
+    // a body taller than the room does not fit onto the step (0.7 of room above it)
+    p = map.Move(Vector2.Create(2.5, 1.5), Vector2.Create(0.4, 0.0), 0.25, 0.0, 0.8, 0.35);
+    Assert.True(Math.Abs(p.X - 2.75) < 0.001);
+    Assert.Equal(0.3, map.FloorUnder(Vector2.Create(2.9, 1.5), 0.25));
+    Assert.Equal(0.0, map.FloorUnder(Vector2.Create(2.5, 1.5), 0.25));
+    Assert.Equal(1.0, map.CeilingUnder(Vector2.Create(2.5, 1.5), 0.25));
+}
+
+test "a ray stops at walls and at steps below its height"
+{
+    var map = _Corridor("#..=.#");
+    var low = map.Cast(Vector2.Create(1.5, 1.5), Vector2.Create(1.0, 0.0), 20.0, 0.2);
+    Assert.True(low.Hit);
+    Assert.Equal(3, low.CellX);
+    Assert.True(Math.Abs(low.Distance - 1.5) < 0.001);
+    var high = map.Cast(Vector2.Create(1.5, 1.5), Vector2.Create(1.0, 0.0), 20.0, 0.5);
+    Assert.Equal(5, high.CellX);
+    Assert.True(Math.Abs(high.Point.X - 5.0) < 0.001);
+    var short = map.Cast(Vector2.Create(1.5, 1.5), Vector2.Create(1.0, 0.0), 1.0, 0.5);
+    Assert.False(short.Hit);
+    Assert.True(Math.Abs(short.Point.X - 2.5) < 0.001);
+}
+
+test "the camera turns and projects points"
+{
+    var camera = Camera3D.Create(Vector2.Create(1.5, 1.5), 0.5, 0.0);
+    if (camera.Project(Vector2.Create(4.5, 1.5), 0.5, 64, 48) is Projection ahead)
+    {
+        Assert.True(Math.Abs(ahead.Screen.X - 32.0) < 0.001);
+        Assert.True(Math.Abs(ahead.Screen.Y - 24.0) < 0.001);
+        Assert.True(Math.Abs(ahead.Depth - 3.0) < 0.001);
+    }
+    else
+        Assert.Fail("a point ahead is seen");
+    Assert.True(camera.Project(Vector2.Create(0.5, 1.5), 0.5, 64, 48) == null);
+    camera.Turn(Math.PI / 2.0);
+    Assert.True(Math.Abs(camera.Forward().Y - 1.0) < 0.001);   // south
+    camera.Turn(2.0 * Math.PI);
+    Assert.True(camera.Angle < 2.0 * Math.PI);
+}
+
+test "a map from rows names a character it does not know"
+{
+    var legend = Dictionary<char, GridCell>.Create();
+    legend.Set('#', GridCell.Wall(0));
+    string[] rows = ["###", "#x#"];
+    if (GridMap.FromRows(rows, legend) is error e)
+        Assert.True(e.Message.Contains("'x' in row 2, column 2"));
+    else
+        Assert.Fail("x is not in the legend");
+}

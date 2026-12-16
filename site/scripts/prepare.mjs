@@ -28,6 +28,7 @@ const areas = [
     ["Audio", "Sound"],
     ["Rendering", "Rendering"],
     ["Tiles", "Tile maps"],
+    ["Raycasting", "3D (raycaster)"],
     ["Input", "Input"],
     ["Assets", "Assets"],
     ["Text", "Text"],

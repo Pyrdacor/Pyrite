@@ -1,9 +1,9 @@
 ---
 title: Pyrite
-description: A 2D game framework for CShift — scenes, sprites, tile maps, input actions, sound and assets.
+description: A game framework for CShift — 2D scenes, sprites, tile maps, a 3D raycaster, input actions, sound and assets.
 template: splash
 hero:
-  tagline: A 2D game framework for CShift. Scenes with a scene graph, sprites that turn and scale, tile maps with collisions, input actions, sound and assets — in a few hundred lines of your own game code.
+  tagline: A game framework for CShift. Scenes with a scene graph, sprites that turn and scale, tile maps with collisions, a first-person 3D view, input actions, sound and assets — in a few hundred lines of your own game code.
   actions:
     - text: Get started
       link: guide/getting-started/
@@ -27,6 +27,10 @@ import { Card, CardGrid } from "@astrojs/starlight/components";
   <figure>
     <img class="px" src="images/space.png" alt="A small ship among stars, with a HUD that lists its keys" />
     <figcaption>A camera that follows, zooms and turns</figcaption>
+  </figure>
+  <figure>
+    <img class="px" src="images/courtyard.png" alt="A first-person view of a courtyard: stone pillars, a raised platform with a floating crystal, a lantern, hills and clouds beyond the walls" />
+    <figcaption>A 3D raycaster with floor and ceiling heights</figcaption>
   </figure>
 </div>
 
@@ -58,6 +62,10 @@ import { Card, CardGrid } from "@astrojs/starlight/components";
     Sparks, smoke, dust and trails: emitters on nodes, bursts that clean up after themselves, particles that stay in
     the world or move with their node.
   </Card>
+  <Card title="3D raycaster" icon="laptop">
+    First-person views in the style of the early 90s: cells with their own floor and ceiling heights, textures, sky,
+    fog and billboards, and movement that climbs steps.
+  </Card>
   <Card title="Sound" icon="seti:audio">
     Effects and music from WAV files or a built-in synthesizer, mixed with volume, panning and pitch; music that
     fades over to the next piece.
@@ -68,5 +76,4 @@ import { Card, CardGrid } from "@astrojs/starlight/components";
 </CardGrid>
 
 Pyrite is written in [CShift](https://github.com/Robert-Schneckenhaus/CShift), a C#-like language that compiles to
-native code: structs only, automatic reference counting, no exceptions. It runs on Windows and Linux. A 3D renderer in
-the style of the early 90s is planned.
+native code: structs only, automatic reference counting, no exceptions. It runs on Windows and Linux.

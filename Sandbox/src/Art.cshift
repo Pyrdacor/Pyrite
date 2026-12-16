@@ -14,10 +14,25 @@ struct Art
     InputMap<Action> Controls;
     /// The sound effects and the music.
     SoundBank Sounds;
+    /// The textures of the courtyard, 32 x 32: stone, brick, grass, planks, ceiling, water, tiles, mossy stone.
+    SpriteSheet Textures;
+    /// The sky around the courtyard.
+    Image Sky;
+    /// The things in the courtyard, 32 x 48: a tree, a bush, a lantern.
+    SpriteSheet Things;
+    /// A crystal that turns, 4 frames of 16 x 24.
+    SpriteSheet Crystal;
+    /// The rows of the courtyard.
+    string[] Courtyard;
+    /// The courtyard as a map for the raycaster.
+    GridMap CourtyardMap;
 
     /// Loads the files of `assets`.
     static Error<Art> Load(Assets assets)
     {
+        var textures = try assets.LoadSheet("textures.png", 32, 32);
+        var sky = try assets.LoadImage("sky.png");
+        var courtyard = try assets.LoadLines("courtyard.txt");
         var controls = DefaultControls();
         if (assets.Exists("controls.txt"))
         {
@@ -32,6 +47,12 @@ struct Art
             Level1 = try assets.LoadLines("level1.txt"),
             Controls = controls,
             Sounds = try SoundBank.Load(assets),
+            Textures = textures,
+            Sky = sky,
+            Things = try assets.LoadSheet("things.png", 32, 48),
+            Crystal = try assets.LoadSheet("crystal.png", 16, 24),
+            Courtyard = courtyard,
+            CourtyardMap = try CourtyardScreen.MakeMap(courtyard, textures, sky),
         };
     }
 

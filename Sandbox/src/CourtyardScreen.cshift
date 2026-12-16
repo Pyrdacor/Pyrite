@@ -1,0 +1,340 @@
+/// A crystal to find in the courtyard.
+struct Gem
+{
+    Vector2 Position;
+    double Floor;
+    bool Found;
+}
+
+/// The courtyard: a first-person 3D view (the raycaster) of a walled garden with a pool, a platform with steps,
+/// pillars, trees and lanterns, and a house with a low room and a tall hall. Six crystals lie about.
+struct CourtyardScreen : IScreen<Screen>
+{
+    const double Radius = 0.2;        // the player's body, in cells
+    const double Tall = 0.7;
+    const double Eye = 0.55;
+    const double StepUp = 0.3;
+    const double WalkSpeed = 2.6;     // cells a second
+    const double TurnSpeed = 2.4;     // radians a second
+    const double Gravity = 9.0;
+    const double LeapSpeed = 2.9;
+
+    Art Art;
+    GridMap Map;
+    Raycaster Raycaster;
+    Vector2 Position;
+    double Feet;
+    double RiseSpeed;
+    double ViewZ;
+    double Angle;
+    double Pitch;
+    double Bob;
+    double Time;
+    double DeltaTime;
+    List<Gem> Gems;
+    int Found;
+    List<Billboard> Things;
+    List<Vector2> Obstacles;
+    uint32[] MapColors;
+    Point LastMouse;
+
+    /// The courtyard of `rows` (assets/courtyard.txt) with the textures of `textures` and the sky `sky`.
+    /// An error names a character of the rows that the legend does not know.
+    static Error<GridMap> MakeMap(string[] rows, SpriteSheet textures, Image sky)
+    {
+        // the textures: 0 stone, 1 brick, 2 grass, 3 planks, 4 ceiling, 5 water, 6 tiles, 7 mossy stone;
+        // the walls around the open ground are 1.3 high
+        var grass = GridCell.Open(0.0, 1.3, 2, 0);
+        var water = GridCell.Open(-0.5, 1.3, 5, 7);
+        var platform = GridCell.Open(0.6, 1.3, 6, 7);
+        var room = GridCell.Room(0.0, 1.0, 3, 4, 1).Lit(0.7);
+        var hall = GridCell.Room(0.0, 1.8, 6, 4, 1).Lit(0.55);
+        var dais = GridCell.Room(0.3, 1.8, 6, 4, 7).Lit(0.65);
+        var legend = Dictionary<char, GridCell>.Create();
+        legend.Set('#', GridCell.Wall(0));
+        legend.Set('B', GridCell.Wall(1));
+        foreach (var c in ".PoTbL")
+            legend.Set(c, grass);
+        legend.Set(',', GridCell.Open(0.0, 1.3, 6, 0));
+        legend.Set('w', water);
+        legend.Set('y', water);
+        legend.Set('s', GridCell.Open(-0.25, 1.3, 6, 7));
+        legend.Set('p', platform);
+        legend.Set('q', platform);
+        legend.Set('1', GridCell.Open(0.15, 1.3, 6, 7));
+        legend.Set('2', GridCell.Open(0.3, 1.3, 6, 7));
+        legend.Set('3', GridCell.Open(0.45, 1.3, 6, 7));
+        legend.Set('c', GridCell.Open(1.8, 2.0, 7, 7));   // a pillar: a block higher than the walls
+        legend.Set('_', room);
+        legend.Set('x', room);
+        legend.Set('d', GridCell.Room(0.0, 0.8, 3, 4, 1).Lit(0.8));   // a doorway, lower than the rooms
+        legend.Set('H', hall);
+        legend.Set('r', dais);
+        legend.Set('z', dais);
+        var map = try GridMap.FromRows(rows, legend);
+        map.AddTextures(textures);
+        map.Sky = sky;
+        map.FogColor = Color.FromRgb(0xBCD4E6u);
+        map.FogDistance = 22.0;
+        return map;
+    }
+
+    static CourtyardScreen Create(Art art)
+    {
+        var map = art.CourtyardMap;
+        var rows = art.Courtyard;
+        var gems = List<Gem>.Create();
+        var things = List<Billboard>.Create();
+        var obstacles = List<Vector2>.Create();
+        var start = Vector2.Create(1.5, 1.5);
+        for (var y = 0; y < rows.Length; y += 1)
+        {
+            for (var x = 0; x < rows[y].Length; x += 1)
+            {
+                var center = Vector2.Create((double)x + 0.5, (double)y + 0.5);
+                double floor = map.Get(x, y).Floor;
+                switch (rows[y][x])
+                {
+                case 'P':
+                    start = center;
+                    break;
+                case 'o': case 'x': case 'y': case 'q': case 'z':
+                    gems.Add(Gem { Position = center, Floor = floor });
+                    break;
+                case 'T':
+                    things.Add(Billboard.Create(art.Things, 0, center, floor, 1.0, 1.5));
+                    obstacles.Add(center);
+                    break;
+                case 'b':
+                    things.Add(Billboard.Create(art.Things, 1, center, floor, 0.8, 1.2));
+                    break;
+                case 'L':
+                    things.Add(Billboard.Create(art.Things, 2, center, floor, 0.6, 0.9));
+                    obstacles.Add(center);
+                    break;
+                }
+            }
+        }
+        // the colors of the minimap: each texture's average color
+        var colors = new uint32[map.Textures.Count()];
+        for (var i = 0; i < colors.Length; i += 1)
+            colors[i] = _Average(map.Textures[i]);
+        var screen = CourtyardScreen
+        {
+            Art = art,
+            Map = map,
+            Raycaster = Raycaster.Create(),
+            Position = start,
+            Angle = -Math.PI / 2.0,   // north, towards the pool and the platform
+            Gems = gems,
+            Things = things,
+            Obstacles = obstacles,
+            MapColors = colors,
+        };
+        screen.Feet = map.FloorUnder(start, Radius);
+        screen.ViewZ = screen.Feet + Eye;
+        return screen;
+    }
+
+    void Update(ref Frame<Screen> frame)
+    {
+        frame.Audio.PlayMusic(Art.Sounds.Theme, 1.0);
+        var actions = Art.Controls.Read(frame.Input);
+        CommonKeys(actions, frame.Audio);
+        if (actions.JustPressed(Action.Back))
+        {
+            PlayInterface(frame.Audio, Art.Sounds.Select);
+            frame.SwitchTo(TitleScreen.Create(Art));
+            return;
+        }
+        double dt = Math.Min(frame.DeltaTime, 1.0 / 30.0);
+        DeltaTime = frame.DeltaTime;
+        Time += dt;
+
+        _Look(actions, frame.Mouse, dt);
+        bool walking = _Walk(actions, dt);
+        _Fall(actions, frame.Audio, dt);
+        // the eye follows the feet smoothly (steps), and bobs a little while walking on the ground
+        if (walking && RiseSpeed == 0.0)
+            Bob += dt * 9.0;
+        double target = Feet + Eye + 0.015 * Math.Sin(Bob);
+        ViewZ += (target - ViewZ) * Math.Min(1.0, dt * 18.0);
+        _Collect(frame.Audio);
+    }
+
+    void Draw(ref Renderer2D renderer)
+    {
+        var camera = Camera3D.Create(Position, ViewZ, Angle);
+        camera.Pitch = Pitch;
+        var billboards = List<Billboard>.Create();
+        foreach (var thing in Things)
+            billboards.Add(thing);
+        for (var i = 0; i < Gems.Count(); i += 1)
+        {
+            var gem = Gems[i];
+            if (gem.Found)
+                continue;
+            // the crystals hover, bob and turn
+            double hover = 0.12 + 0.05 * Math.Sin(Time * 2.0 + (double)i);
+            int frame = ((int)(Time * 8.0) + i) % 4;
+            billboards.Add(Billboard.Create(Art.Crystal, frame, gem.Position, gem.Floor + hover, 0.22, 0.33));
+        }
+        Raycaster.Render(renderer.Screen, Map, camera, billboards.ToArray());
+        _Hud(ref renderer);
+    }
+
+    // ---- the player ----
+
+    void _Look(const ref Actions<Action> actions, Point mouse, double dt)
+    {
+        Angle += actions.Axis(Action.Left, Action.Right) * TurnSpeed * dt;
+        Pitch = Math.Clamp(Pitch + actions.Axis(Action.LookDown, Action.LookUp) * 0.8 * dt, -0.35, 0.35);
+        // dragging with the mouse looks around; the mouse is no action that is held, its movement is read directly
+        if (actions.IsDown(Action.Look) && !actions.JustPressed(Action.Look))
+        {
+            Angle += (double)(mouse.X - LastMouse.X) * 0.012;
+            Pitch = Math.Clamp(Pitch - (double)(mouse.Y - LastMouse.Y) * 0.006, -0.35, 0.35);
+        }
+        LastMouse = mouse;
+    }
+
+    bool _Walk(const ref Actions<Action> actions, double dt)
+    {
+        var forward = Vector2.Create(Math.Cos(Angle), Math.Sin(Angle));
+        var right = Vector2.Create(-Math.Sin(Angle), Math.Cos(Angle));
+        var wish = forward.Scale(actions.Axis(Action.Down, Action.Up)).Add(right.Scale(actions.Axis(Action.StrafeLeft, Action.StrafeRight)));
+        if (wish.Length() == 0.0)
+            return false;
+        if (wish.Length() > 1.0)
+            wish = wish.Normalized();
+        var delta = wish.Scale(WalkSpeed * dt);
+        // in steps of at most a fifth of a cell, so that nothing is skipped
+        int steps = (int)Math.Ceiling(delta.Length() / 0.2);
+        for (var i = 0; i < steps; i += 1)
+        {
+            Position = Map.Move(Position, delta.Scale(1.0 / (double)steps), Radius, Feet, Tall, StepUp);
+            // trees and lanterns push the player away
+            foreach (var obstacle in Obstacles)
+            {
+                var away = Position.Subtract(obstacle);
+                double distance = away.Length();
+                if (distance < 0.35 && distance > 0.0)
+                    Position = Map.Move(Position, away.Scale((0.35 - distance) / distance), Radius, Feet, Tall, StepUp);
+            }
+        }
+        return true;
+    }
+
+    void _Fall(const ref Actions<Action> actions, Mixer audio, double dt)
+    {
+        double floor = Map.FloorUnder(Position, Radius);
+        bool standing = Feet <= floor + 0.001 && RiseSpeed <= 0.0;
+        if (standing && actions.JustPressed(Action.Leap))
+        {
+            RiseSpeed = LeapSpeed;
+            standing = false;
+            audio.Play(Voice.Of(Art.Sounds.Jump).Pitched(0.9));
+        }
+        if (standing)
+        {
+            Feet = floor;   // also a step up
+            RiseSpeed = 0.0;
+            return;
+        }
+        RiseSpeed -= Gravity * dt;
+        Feet += RiseSpeed * dt;
+        double ceiling = Map.CeilingUnder(Position, Radius);
+        if (Feet + Tall > ceiling)
+        {
+            Feet = ceiling - Tall;
+            RiseSpeed = Math.Min(RiseSpeed, 0.0);
+        }
+        if (Feet <= floor)
+        {
+            if (RiseSpeed < -3.0)
+                audio.Play(Art.Sounds.Land, Math.Min(-RiseSpeed / 6.0, 1.0), 0.0);
+            Feet = floor;
+            RiseSpeed = 0.0;
+        }
+    }
+
+    void _Collect(Mixer audio)
+    {
+        for (var i = 0; i < Gems.Count(); i += 1)
+        {
+            var gem = Gems[i];
+            if (gem.Found || gem.Position.Subtract(Position).Length() > 0.45 || Math.Abs(gem.Floor - Feet) > 0.5)
+                continue;
+            gem.Found = true;
+            Gems[i] = gem;
+            Found += 1;
+            audio.Play(Voice.Of(Art.Sounds.Coin).Pitched(1.0 + 0.08 * (double)Found));
+        }
+    }
+
+    // ---- the HUD ----
+
+    void _Hud(ref Renderer2D renderer)
+    {
+        var font = Font.Tiny5x7();
+        string found = Found == Gems.Count() ? "All crystals!" : $"Crystals {Found}/{Gems.Count()}";
+        renderer.DrawText(Art.Font, 4, 4, found, Color.White());
+        int fps = DeltaTime > 0.0 ? (int)Math.Round(1.0 / DeltaTime) : 0;
+        renderer.Canvas.Text(font, 4, 16, $"FPS {fps}", Color.White());
+        _Minimap(ref renderer);
+        var keys = Art.Controls;
+        renderer.Canvas.FillRect(Rect.Create(0, Height - 21, Width, 21), Color.Black().WithAlpha(140));
+        var gray = Color.FromRgb(0xC8D3E0u);
+        string walk = $"{KeyName(keys, Action.Up)} {KeyName(keys, Action.Down)}: WALK  {KeyName(keys, Action.Left)} {KeyName(keys, Action.Right)}: TURN  {KeyName(keys, Action.StrafeLeft)} {KeyName(keys, Action.StrafeRight)}: STEP ASIDE";
+        string more = $"{KeyName(keys, Action.Leap)}: JUMP  {KeyName(keys, Action.Look)}/{KeyName(keys, Action.LookUp)}/{KeyName(keys, Action.LookDown)}: LOOK  {KeyName(keys, Action.Back)}: TITLE";
+        renderer.Canvas.Text(font, 4, Height - 19, walk, gray);
+        renderer.Canvas.Text(font, 4, Height - 10, more, gray);
+    }
+
+    // the map from above in the top right corner: 2 pixels a cell, in the colors of the floors and walls
+    void _Minimap(ref Renderer2D renderer)
+    {
+        int size = 2;
+        int left = Width - Map.Width * size - 4;
+        int top = 4;
+        var canvas = renderer.Canvas;
+        for (var y = 0; y < Map.Height; y += 1)
+        {
+            for (var x = 0; x < Map.Width; x += 1)
+            {
+                var cell = Map.Get(x, y);
+                int texture = cell.IsClosed() ? cell.WallTexture : cell.FloorTexture;
+                var color = texture >= 0 && texture < MapColors.Length ? Color.FromArgb(MapColors[texture]) : Color.Black();
+                if (cell.IsClosed())
+                    color = color.Lerp(Color.Black(), 0.5);
+                else
+                    color = color.Lerp(Color.White(), Math.Clamp(cell.Floor * 0.5, 0.0, 0.5));
+                canvas.FillRect(Rect.Create(left + x * size, top + y * size, size, size), color.WithAlpha(210));
+            }
+        }
+        foreach (var gem in Gems)
+        {
+            if (!gem.Found)
+                canvas.FillRect(Rect.Create(left + (int)(gem.Position.X * (double)size) - 1, top + (int)(gem.Position.Y * (double)size) - 1, 2, 2), Color.FromRgb(0x7FE8FFu));
+        }
+        double px = (double)left + Position.X * (double)size;
+        double py = (double)top + Position.Y * (double)size;
+        canvas.Line(px, py, px + Math.Cos(Angle) * 5.0, py + Math.Sin(Angle) * 5.0, 1.0, Color.FromRgb(0xFFE066u));
+        canvas.FillRect(Rect.Create((int)px - 1, (int)py - 1, 3, 3), Color.FromRgb(0xFF5A3Cu));
+    }
+
+    static uint32 _Average(const ref Image image)
+    {
+        int64 r = 0;
+        int64 g = 0;
+        int64 b = 0;
+        foreach (var p in image.Pixels)
+        {
+            r += (int64)((p >> 16) & 0xFFu);
+            g += (int64)((p >> 8) & 0xFFu);
+            b += (int64)(p & 0xFFu);
+        }
+        int64 n = Math.Max((int64)image.Pixels.Length, 1);
+        return Color.FromRgb((int)(r / n), (int)(g / n), (int)(b / n)).ToArgb();
+    }
+}

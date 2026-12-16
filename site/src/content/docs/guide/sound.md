@@ -2,7 +2,7 @@
 title: Sound
 description: Sound effects and music — WAV files, sounds made by a synthesizer, a mixer with volumes, panning, pitch and fades.
 sidebar:
-  order: 9
+  order: 10
 ---
 
 A [`Sound`](../../reference/audio/sound/) is a sound in memory: loaded from a WAV file, or made by a

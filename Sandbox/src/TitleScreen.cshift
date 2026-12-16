@@ -49,11 +49,11 @@ struct TitleScreen : IScreen<Screen>
             .OnLayer(1));
         var font = Font.Tiny5x7();
         var keys = art.Controls;
-        string hint = $"{KeyName(keys, Action.Start)}: SPACE   {KeyName(keys, Action.Platforms)}: PLATFORMS   {KeyName(keys, Action.Back)}: QUIT";
+        string hint = $"{KeyName(keys, Action.Start)}: SPACE  {KeyName(keys, Action.Platforms)}: PLATFORMS  {KeyName(keys, Action.Courtyard)}: COURTYARD 3D";
         var hintNode = scene.Add(Node.Label("hint", hint, font, Color.White())
             .At((double)(Width - font.Measure(hint)) / 2.0, 160.0)
             .OnLayer(1));
-        string sound = $"{KeyName(keys, Action.Mute)}: SOUND ON/OFF";
+        string sound = $"{KeyName(keys, Action.Mute)}: SOUND ON/OFF   {KeyName(keys, Action.Back)}: QUIT";
         scene.Add(Node.Label("sound", sound, font, Color.FromRgb(0x8899AAu))
             .At((double)(Width - font.Measure(sound)) / 2.0, 170.0)
             .OnLayer(1));
@@ -82,6 +82,11 @@ struct TitleScreen : IScreen<Screen>
         {
             PlayInterface(frame.Audio, Art.Sounds.Select);
             frame.SwitchTo(PlatformScreen.Create(Art));
+        }
+        if (actions.JustPressed(Action.Courtyard))
+        {
+            PlayInterface(frame.Audio, Art.Sounds.Select);
+            frame.SwitchTo(CourtyardScreen.Create(Art));
         }
         if (actions.JustPressed(Action.Back))
             frame.Quit();

@@ -3,19 +3,20 @@
 A game framework for [CShift](https://github.com/Robert-Schneckenhaus/CShift). It builds on CShift's standard
 library (window, input, canvas, images) and adds scenes with a scene graph, 2D transformations that children inherit
 from their parents, a camera, tile maps with collisions, assets from files (or embedded in the program), image fonts,
-input actions that the player can rebind, tweens and timers, particles, sound and music, and a game loop.
+input actions that the player can rebind, tweens and timers, particles, sound and music, a game loop, and a
+first-person 3D view in the style of the early 90s (a raycaster).
 
 **Documentation:** [pyrdacor.github.io/Pyrite](https://pyrdacor.github.io/Pyrite/) — a guide and the API reference.
 
-2D comes first; a 3D renderer in the style of the early 90s (rays cast through a map with floors and ceilings of
-different heights, billboards for objects) is planned on top of the same scenes.
+The 3D view is a raycaster: a grid of cells, each with its own floor and ceiling height (steps, platforms, pools, low
+doorways, open sky), textures, fog, and billboards for things.
 
 ## Layout
 
 | Folder | What |
 |---|---|
 | `Pyrite/` | the library (`namespace Pyrite;`), with its tests |
-| `Sandbox/` | a small game that uses the library: a title screen, a solar system with a ship, a platform level |
+| `Sandbox/` | a small game that uses the library: a title screen, a solar system with a ship, a platform level, a courtyard in 3D |
 | `site/` | the documentation website (Astro Starlight), published on GitHub Pages by `.github/workflows/pages.yml` |
 
 ## Building
@@ -151,6 +152,17 @@ Error<int> Main()
   var sparks = ParticleEmitter.Sparks(Color.Yellow());
   sparks.RemoveWhenDone = true;
   scene.Burst(scene.Add(Node.Particles("sparks", sparks).At(x, y)), 30);
+  ```
+- **Raycaster (3D)**: a `GridMap` of `GridCell`s (floor and ceiling height, textures, light; `Room`, `Open` under
+  the sky, `Wall`), seen by a `Camera3D` (position, eye height, angle, pitch) and drawn by `Raycaster.Render` into the
+  picture, with `Billboard`s covered pixel by pixel. `GridMap.Move` slides a round body along walls and up steps,
+  `Cast` follows a line of sight.
+
+  ```csharp
+  var map = try GridMap.FromRows(rows, legend);   // legend: char -> GridCell
+  map.AddTextures(try assets.LoadSheet("textures.png", 32, 32));
+  raycaster.Render(renderer.Screen, map, Camera3D.Create(position, feet + 0.55, angle), billboards);
+  position = map.Move(position, delta, 0.2, feet, 0.7, 0.3);
   ```
 - **Sound**: a `Sound` holds samples (from a WAV file, `assets.LoadSound`, or made by a `Synth` with presets such as
   `Coin`, `Jump` and `Explosion`, and melodies from notes). The `Mixer` in `frame.Audio` plays many voices at once with

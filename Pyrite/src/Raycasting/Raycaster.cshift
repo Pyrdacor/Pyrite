@@ -1,0 +1,496 @@
+namespace Pyrite;
+
+/// A flat picture that stands upright on a [GridMap] and always faces the camera: a tree, a lamp, a crystal, a
+/// monster. The [Raycaster] draws it with the walls in front of it covering it, and fades it into the fog like them.
+struct Billboard
+{
+    /// The middle of its foot on the map.
+    Vector2 Position;
+    /// The height of its foot.
+    double Z;
+    /// How wide it is, in cells.
+    double Width;
+    /// How tall it is, in cells.
+    double Height;
+    /// The picture.
+    Image Image;
+    /// The part of the picture it shows (a frame of a sheet).
+    Rect Source;
+    /// Whether it is mirrored left to right.
+    bool Mirrored;
+    /// Whether it is left out.
+    bool Hidden;
+
+    /// `image` at `position` with its foot at `z`, `width` x `height` cells large.
+    static Billboard Create(Image image, Vector2 position, double z, double width, double height)
+    {
+        return Billboard { Position = position, Z = z, Width = width, Height = height, Image = image, Source = image.Bounds() };
+    }
+
+    /// The frame `frame` of `sheet` at `position` with its foot at `z`, `width` x `height` cells large.
+    static Billboard Create(SpriteSheet sheet, int frame, Vector2 position, double z, double width, double height)
+    {
+        return Billboard
+        {
+            Position = position,
+            Z = z,
+            Width = width,
+            Height = height,
+            Image = sheet.Image,
+            Source = sheet.Frame(frame),
+        };
+    }
+
+    /// A copy that shows the frame `frame` of `sheet` (an animation).
+    Billboard WithFrame(SpriteSheet sheet, int frame)
+    {
+        var copy = this;
+        copy.Image = sheet.Image;
+        copy.Source = sheet.Frame(frame);
+        return copy;
+    }
+}
+
+// what the drawing of one frame needs, passed from column to column
+struct _RayFrame
+{
+    uint32[] Pixels;
+    double[] Depth;
+    int Width;
+    int Height;
+    double Horizon;
+    double Focal;
+    double CamZ;
+    double PosX;
+    double PosY;
+    double RayX;
+    double RayY;
+    int Column;
+    int Top;        // the first row of the column that is still open
+    int Bottom;     // the row after the last one that is still open
+    GridMap Map;
+    int FogR;
+    int FogG;
+    int FogB;
+    double FogScale;
+    double SideShade;
+    double MaxDistance;
+}
+
+/// Draws a [GridMap] as the eye of a [Camera3D] sees it: walls, steps, floors, ceilings and the sky, faded into
+/// the fog, then the [Billboard]s, each covered by what is in front of it. It draws into an image, usually
+/// `renderer.Screen`, and a 2D scene or `renderer.Canvas` can draw a HUD over it.
+///
+/// ```
+/// var raycaster = Raycaster.Create();
+/// void Draw(ref Renderer2D renderer)
+/// {
+///     raycaster.Render(renderer.Screen, Map, Camera, Things.ToArray());
+///     renderer.Canvas.Text(font, 4, 4, "HEALTH 100", Color.White());
+/// }
+/// ```
+///
+/// How it works: for each column of the picture it follows a ray across the cells (DDA). In each cell it draws the
+/// part of the floor and the ceiling between the cell's edges; where the next cell's floor is higher it draws a step,
+/// where its ceiling is lower a lintel, and it narrows the rows that are still open, until they close or a wall stops
+/// the ray. Every pixel keeps its distance, so that billboards are covered pixel by pixel, also above a low wall.
+struct Raycaster
+{
+    /// How far it looks, in cells (40).
+    double MaxDistance;
+    /// How bright the sides of cells that face north or south are, against the east and west ones (0.8): the light
+    /// seems to come from one side, and corners stand out.
+    double SideShade;
+
+    double[] _depth;
+    int _width;
+
+    /// A raycaster that looks 40 cells far.
+    static Raycaster Create()
+    {
+        return Raycaster { MaxDistance = 40.0, SideShade = 0.8, _depth = new double[0] };
+    }
+
+    /// The distance of what was drawn at the pixel (`x`, `y`) in the last [Raycaster.Render] (in cells, along the
+    /// view); more than [Raycaster.MaxDistance] for the sky.
+    double DepthAt(int x, int y)
+    {
+        if (x < 0 || y < 0 || x >= _width)
+            return MaxDistance * 2.0;
+        int i = y * _width + x;
+        if (i >= _depth.Length)
+            return MaxDistance * 2.0;
+        return _depth[i];
+    }
+
+    /// Draws `map` as `camera` sees it into all of `target`, then `billboards`.
+    void Render(Image target, const ref GridMap map, Camera3D camera, ReadOnlySlice<Billboard> billboards)
+    {
+        int width = target.Width;
+        int height = target.Height;
+        if (width == 0 || height == 0)
+            return;
+        if (_depth.Length != width * height)
+            _depth = new double[width * height];
+        _width = width;
+        var fog = map.FogColor;
+        var f = _RayFrame
+        {
+            Pixels = target.Pixels,
+            Depth = _depth,
+            Width = width,
+            Height = height,
+            Horizon = camera.Horizon(height),
+            Focal = camera.FocalLength(width),
+            CamZ = camera.Z,
+            PosX = camera.Position.X,
+            PosY = camera.Position.Y,
+            Map = map,
+            FogR = fog.R,
+            FogG = fog.G,
+            FogB = fog.B,
+            FogScale = map.FogDistance > 0.0 ? 1.0 / map.FogDistance : 0.0,
+            SideShade = SideShade,
+            MaxDistance = MaxDistance,
+        };
+        var forward = camera.Forward();
+        var plane = camera.Right().Scale(Math.Tan(camera.FieldOfView / 2.0));
+        var skyRows = _SkyGradient(ref f);
+        for (var x = 0; x < width; x += 1)
+        {
+            double cameraX = 2.0 * ((double)x + 0.5) / (double)width - 1.0;
+            f.RayX = forward.X + plane.X * cameraX;
+            f.RayY = forward.Y + plane.Y * cameraX;
+            f.Column = x;
+            _Sky(ref f, skyRows, camera.FieldOfView);
+            _Column(ref f);
+        }
+        _Billboards(ref f, camera, billboards);
+    }
+
+    // ---- internals ----
+
+    // the sky behind everything in the column; its pixels are farther than anything
+    static void _Sky(ref _RayFrame f, uint32[] gradient, double fieldOfView)
+    {
+        double far = f.MaxDistance * 2.0;
+        var sky = f.Map.Sky;
+        if (sky.Width == 0 || sky.Height == 0)
+        {
+            for (var y = 0; y < f.Height; y += 1)
+            {
+                f.Pixels[y * f.Width + f.Column] = gradient[y];
+                f.Depth[y * f.Width + f.Column] = far;
+            }
+            return;
+        }
+        // the picture goes once around; its texels are as tall as they are wide on the screen
+        double angle = Math.Atan2(f.RayY, f.RayX);
+        if (angle < 0.0)
+            angle += 2.0 * Math.PI;
+        int sx = Math.Min((int)(angle / (2.0 * Math.PI) * (double)sky.Width), sky.Width - 1);
+        double pixelsPerTexel = (double)f.Width / fieldOfView * (2.0 * Math.PI) / (double)sky.Width;
+        for (var y = 0; y < f.Height; y += 1)
+        {
+            int up = (int)Math.Floor((f.Horizon - ((double)y + 0.5)) / pixelsPerTexel);
+            int sy = Math.Clamp(sky.Height - 1 - up, 0, sky.Height - 1);
+            f.Pixels[y * f.Width + f.Column] = sky.Pixels[sy * sky.Width + sx] | 0xFF000000u;
+            f.Depth[y * f.Width + f.Column] = far;
+        }
+    }
+
+    // the colors of the sky without a picture: the sky color at the top, the fog color at the horizon
+    static uint32[] _SkyGradient(ref _RayFrame f)
+    {
+        var rows = new uint32[f.Height];
+        var top = f.Map.SkyColor;
+        var bottom = f.Map.FogColor;
+        for (var y = 0; y < f.Height; y += 1)
+        {
+            double t = Math.Clamp((f.Horizon - (double)y) / ((double)f.Height * 0.6), 0.0, 1.0);
+            rows[y] = bottom.Lerp(top, t).ToArgb() | 0xFF000000u;
+        }
+        return rows;
+    }
+
+    static void _Column(ref _RayFrame f)
+    {
+        f.Top = 0;
+        f.Bottom = f.Height;
+        double rayX = f.RayX;
+        double rayY = f.RayY;
+        int x = (int)Math.Floor(f.PosX);
+        int y = (int)Math.Floor(f.PosY);
+        double deltaX = rayX == 0.0 ? 1e30 : Math.Abs(1.0 / rayX);
+        double deltaY = rayY == 0.0 ? 1e30 : Math.Abs(1.0 / rayY);
+        int stepX = rayX < 0.0 ? -1 : 1;
+        int stepY = rayY < 0.0 ? -1 : 1;
+        double sideX = rayX < 0.0 ? (f.PosX - (double)x) * deltaX : ((double)(x + 1) - f.PosX) * deltaX;
+        double sideY = rayY < 0.0 ? (f.PosY - (double)y) * deltaY : ((double)(y + 1) - f.PosY) * deltaY;
+        var cell = f.Map.Get(x, y);
+        double near = 0.0;
+        while (true)
+        {
+            // the next edge of a cell: its distance along the view (the ray is not of length 1, so this is the
+            // distance from the plane of the camera, which keeps walls straight)
+            double distance;
+            bool northSouth;
+            if (sideX < sideY)
+            {
+                distance = sideX;
+                sideX += deltaX;
+                x += stepX;
+                northSouth = false;
+            }
+            else
+            {
+                distance = sideY;
+                sideY += deltaY;
+                y += stepY;
+                northSouth = true;
+            }
+            if (distance >= f.MaxDistance)
+            {
+                _Surfaces(ref f, cell, near, f.MaxDistance);
+                return;
+            }
+            _Surfaces(ref f, cell, near, distance);
+            if (f.Top >= f.Bottom)
+                return;
+
+            var next = f.Map.Get(x, y);
+            // where on the side of the cell the ray hits, 0 to 1, running the same way on every side as seen from
+            // the front (so that textures are not mirrored)
+            double u;
+            if (northSouth)
+            {
+                u = f.PosX + distance * rayX;
+                u -= Math.Floor(u);
+                if (rayY > 0.0)
+                    u = 1.0 - u;
+            }
+            else
+            {
+                u = f.PosY + distance * rayY;
+                u -= Math.Floor(u);
+                if (rayX < 0.0)
+                    u = 1.0 - u;
+            }
+            double light = cell.Light * (northSouth ? f.SideShade : 1.0);
+            if (next.IsClosed())
+            {
+                _Wall(ref f, next.WallTexture, light, distance, u, cell.Floor, cell.Ceiling);
+                return;
+            }
+            if (next.Floor > cell.Floor)
+            {
+                // a step up: its side, and nothing below its top is seen beyond it
+                _Wall(ref f, next.WallTexture, light, distance, u, cell.Floor, next.Floor);
+                f.Bottom = Math.Min(f.Bottom, _Row(f.Horizon + (f.CamZ - next.Floor) * f.Focal / distance, f.Height));
+            }
+            if (next.Ceiling < cell.Ceiling && !(cell.IsOpen() && next.IsOpen()))
+            {
+                // a lower ceiling: the lintel above it, and nothing above its bottom is seen beyond it
+                _Wall(ref f, next.WallTexture, light, distance, u, next.Ceiling, cell.Ceiling);
+                f.Top = Math.Max(f.Top, _Row(f.Horizon + (f.CamZ - next.Ceiling) * f.Focal / distance, f.Height));
+            }
+            if (f.Top >= f.Bottom)
+                return;
+            cell = next;
+            near = distance;
+        }
+    }
+
+    // the floor and the ceiling of `cell` between the distances `near` and `far` in the open rows of the column
+    static void _Surfaces(ref _RayFrame f, GridCell cell, double near, double far)
+    {
+        int count = f.Map.Textures.Count();
+        if (f.CamZ > cell.Floor)
+        {
+            double k = (f.CamZ - cell.Floor) * f.Focal;
+            int start = Math.Max(_Row(f.Horizon + k / far, f.Height), f.Top);
+            int end = near <= 0.0 ? f.Bottom : Math.Min(_Row(f.Horizon + k / near, f.Height), f.Bottom);
+            if (cell.FloorTexture >= 0 && cell.FloorTexture < count)
+            {
+                var texture = f.Map.Textures[cell.FloorTexture];
+                for (var y = start; y < end; y += 1)
+                {
+                    double distance = k / ((double)y + 0.5 - f.Horizon);
+                    _Plane(ref f, texture, cell.Light, distance, y);
+                }
+            }
+            f.Bottom = Math.Min(f.Bottom, Math.Max(start, f.Top));
+        }
+        if (f.CamZ < cell.Ceiling)
+        {
+            double k = (cell.Ceiling - f.CamZ) * f.Focal;
+            int start = near <= 0.0 ? f.Top : Math.Max(_Row(f.Horizon - k / near, f.Height), f.Top);
+            int end = Math.Min(_Row(f.Horizon - k / far, f.Height), f.Bottom);
+            if (cell.IsOpen())
+                return;   // the sky is already there, and the rows above stay open: something tall may show there
+            if (cell.CeilingTexture < count)
+            {
+                var texture = f.Map.Textures[cell.CeilingTexture];
+                for (var y = start; y < end; y += 1)
+                {
+                    double distance = k / (f.Horizon - ((double)y + 0.5));
+                    _Plane(ref f, texture, cell.Light, distance, y);
+                }
+            }
+            f.Top = Math.Max(f.Top, Math.Min(end, f.Bottom));
+        }
+    }
+
+    // one pixel of a floor or a ceiling at `distance`
+    static void _Plane(ref _RayFrame f, const ref Image texture, double light, double distance, int y)
+    {
+        double wx = f.PosX + f.RayX * distance;
+        double wy = f.PosY + f.RayY * distance;
+        int tx = Math.Min((int)((wx - Math.Floor(wx)) * (double)texture.Width), texture.Width - 1);
+        int ty = Math.Min((int)((wy - Math.Floor(wy)) * (double)texture.Height), texture.Height - 1);
+        int i = y * f.Width + f.Column;
+        f.Pixels[i] = _Lit(texture.Pixels[ty * texture.Width + tx], _LightOf(light), _FogOf(ref f, distance), ref f);
+        f.Depth[i] = distance;
+    }
+
+    // a wall of `texture` from the height `low` to `high` at `distance`, in the open rows of the column
+    static void _Wall(ref _RayFrame f, int texture, double light, double distance, double u, double low, double high)
+    {
+        if (texture < 0 || texture >= f.Map.Textures.Count() || high <= low)
+            return;
+        double scale = f.Focal / distance;
+        int start = Math.Max(_Row(f.Horizon + (f.CamZ - high) * scale, f.Height), f.Top);
+        int end = Math.Min(_Row(f.Horizon + (f.CamZ - low) * scale, f.Height), f.Bottom);
+        if (start >= end)
+            return;
+        var image = f.Map.Textures[texture];
+        int tx = Math.Min((int)(u * (double)image.Width), image.Width - 1);
+        int lightLevel = _LightOf(light);
+        int fogLevel = _FogOf(ref f, distance);
+        for (var y = start; y < end; y += 1)
+        {
+            // the height of the wall at this row; the texture repeats every unit of height, aligned to the world,
+            // so that bricks of walls side by side meet
+            double z = f.CamZ - ((double)y + 0.5 - f.Horizon) / scale;
+            double v = -z - Math.Floor(-z);
+            int ty = Math.Min((int)(v * (double)image.Height), image.Height - 1);
+            int i = y * f.Width + f.Column;
+            f.Pixels[i] = _Lit(image.Pixels[ty * image.Width + tx], lightLevel, fogLevel, ref f);
+            f.Depth[i] = distance;
+        }
+    }
+
+    static void _Billboards(ref _RayFrame f, Camera3D camera, ReadOnlySlice<Billboard> billboards)
+    {
+        var forward = camera.Forward();
+        var right = camera.Right();
+        // the visible ones, from the farthest to the nearest
+        var order = List<int>.Create();
+        var depths = new double[billboards.Length];
+        for (var i = 0; i < billboards.Length; i += 1)
+        {
+            var b = billboards[i];
+            if (b.Hidden || b.Source.Width <= 0 || b.Source.Height <= 0)
+                continue;
+            depths[i] = b.Position.Subtract(camera.Position).Dot(forward);
+            if (depths[i] < 0.05 || depths[i] > f.MaxDistance)
+                continue;
+            int at = order.Count();
+            while (at > 0 && depths[order[at - 1]] < depths[i])
+                at -= 1;
+            order.Insert(at, i);
+        }
+        foreach (var index in order)
+        {
+            var b = billboards[index];
+            double depth = depths[index];
+            double scale = f.Focal / depth;
+            double center = (double)f.Width / 2.0 + b.Position.Subtract(camera.Position).Dot(right) * scale;
+            double left = center - b.Width * scale / 2.0;
+            double span = b.Width * scale;
+            double top = f.Horizon + (f.CamZ - (b.Z + b.Height)) * scale;
+            double tall = b.Height * scale;
+            int x0 = _Row(left, f.Width);
+            int x1 = _Row(left + span, f.Width);
+            int y0 = _Row(top, f.Height);
+            int y1 = _Row(top + tall, f.Height);
+            int lightLevel = _LightOf(f.Map.At(b.Position).Light);
+            int fogLevel = _FogOf(ref f, depth);
+            var texels = b.Image.Pixels;
+            int imageWidth = b.Image.Width;
+            for (var x = x0; x < x1; x += 1)
+            {
+                int tu = Math.Min((int)(((double)x + 0.5 - left) / span * (double)b.Source.Width), b.Source.Width - 1);
+                if (b.Mirrored)
+                    tu = b.Source.Width - 1 - tu;
+                for (var y = y0; y < y1; y += 1)
+                {
+                    int i = y * f.Width + x;
+                    if (f.Depth[i] <= depth)
+                        continue;
+                    int tv = Math.Min((int)(((double)y + 0.5 - top) / tall * (double)b.Source.Height), b.Source.Height - 1);
+                    uint32 texel = texels[(b.Source.Y + tv) * imageWidth + b.Source.X + tu];
+                    uint32 alpha = texel >> 24;
+                    if (alpha == 0u)
+                        continue;
+                    uint32 lit = _Lit(texel, lightLevel, fogLevel, ref f);
+                    if (alpha == 255u)
+                    {
+                        f.Pixels[i] = lit;
+                        f.Depth[i] = depth;
+                    }
+                    else
+                        f.Pixels[i] = _Blend(f.Pixels[i], lit, (int)alpha);
+                }
+            }
+        }
+    }
+
+    // the first row (or column) whose middle lies at or after `y`, within 0..`limit`
+    static int _Row(double y, int limit)
+    {
+        if (y <= 0.5)
+            return 0;
+        if (y >= (double)limit + 0.5)
+            return limit;
+        return (int)Math.Ceiling(y - 0.5);
+    }
+
+    static int _LightOf(double light)
+    {
+        return (int)(Math.Clamp(light, 0.0, 2.0) * 256.0);
+    }
+
+    static int _FogOf(ref _RayFrame f, double distance)
+    {
+        if (f.FogScale <= 0.0)
+            return 0;
+        return (int)(Math.Min(1.0, distance * f.FogScale) * 256.0);
+    }
+
+    // `texel` at the brightness `light` (256: as it is), then mixed with the fog by `fog` (256: all fog); the fog is
+    // as bright as the place it is in, so that it darkens in dark rooms instead of glowing
+    static uint32 _Lit(uint32 texel, int light, int fog, ref _RayFrame f)
+    {
+        int r = Math.Min(((int)((texel >> 16) & 0xFFu) * light) >> 8, 255);
+        int g = Math.Min(((int)((texel >> 8) & 0xFFu) * light) >> 8, 255);
+        int b = Math.Min(((int)(texel & 0xFFu) * light) >> 8, 255);
+        if (fog == 0)
+            return 0xFF000000u | (uint32)r << 16 | (uint32)g << 8 | (uint32)b;
+        r += ((Math.Min((f.FogR * light) >> 8, 255) - r) * fog) >> 8;
+        g += ((Math.Min((f.FogG * light) >> 8, 255) - g) * fog) >> 8;
+        b += ((Math.Min((f.FogB * light) >> 8, 255) - b) * fog) >> 8;
+        return 0xFF000000u | (uint32)r << 16 | (uint32)g << 8 | (uint32)b;
+    }
+
+    static uint32 _Blend(uint32 under, uint32 over, int alpha)
+    {
+        int r = (int)((under >> 16) & 0xFFu);
+        int g = (int)((under >> 8) & 0xFFu);
+        int b = (int)(under & 0xFFu);
+        r += (((int)((over >> 16) & 0xFFu) - r) * alpha) / 255;
+        g += (((int)((over >> 8) & 0xFFu) - g) * alpha) / 255;
+        b += (((int)(over & 0xFFu) - b) * alpha) / 255;
+        return 0xFF000000u | (uint32)r << 16 | (uint32)g << 8 | (uint32)b;
+    }
+}

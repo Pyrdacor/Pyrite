@@ -1,0 +1,366 @@
+namespace Pyrite;
+
+//! A first-person 3D view in the style of the early 90s: a [GridMap] of square cells, each with its own floor and
+//! ceiling height (steps, platforms, pools, low doorways, open sky), drawn by a [Raycaster] from a [Camera3D], with
+//! [Billboard]s for things and people.
+
+/// The height of a ceiling that is the sky, for [GridMap.CeilingUnder]: higher than anything.
+const double OpenSky = 1000000.0;
+
+/// A square of a [GridMap]: how high its floor and its ceiling are, how they look, and how bright it is. One unit of
+/// height is as much as the side of a cell.
+///
+/// A cell whose ceiling is not above its floor is a wall ([GridCell.IsClosed]): rays stop there. A cell with a higher
+/// floor than its neighbor is a step or a platform; its sides show [GridCell.WallTexture].
+struct GridCell
+{
+    /// The height of the floor.
+    double Floor;
+    /// The height of the ceiling. Under the sky ([GridCell.CeilingTexture] -1) it is the height that the walls of the
+    /// neighbors reach up to: the top of the facade above a doorway, the top of a wall around a courtyard.
+    double Ceiling;
+    /// The texture of the floor (an index into [GridMap.Textures]); -1 draws no floor.
+    int FloorTexture;
+    /// The texture of the ceiling; -1 is the open sky.
+    int CeilingTexture;
+    /// The texture of the sides of the cell, as a neighbor sees them: a wall, the side of a step, the lintel above a
+    /// doorway.
+    int WallTexture;
+    /// How bright the cell is: 1 full, 0 black. Its floor, its ceiling and its sides, and the billboards in it.
+    double Light;
+
+    /// A room: a floor at `floor`, a ceiling at `ceiling`, with textures.
+    static GridCell Room(double floor, double ceiling, int floorTexture, int ceilingTexture, int wallTexture)
+    {
+        return GridCell
+        {
+            Floor = floor,
+            Ceiling = ceiling,
+            FloorTexture = floorTexture,
+            CeilingTexture = ceilingTexture,
+            WallTexture = wallTexture,
+            Light = 1.0,
+        };
+    }
+
+    /// Open ground under the sky: a floor at `floor`; the walls of its neighbors reach up to `wallHeight`.
+    static GridCell Open(double floor, double wallHeight, int floorTexture, int wallTexture)
+    {
+        return Room(floor, wallHeight, floorTexture, -1, wallTexture);
+    }
+
+    /// A wall of `texture`, as high as the cell it is seen from.
+    static GridCell Wall(int texture)
+    {
+        return Room(0.0, 0.0, -1, -1, texture);
+    }
+
+    /// Whether it is a wall: its ceiling is not above its floor.
+    bool IsClosed()
+    {
+        return Ceiling <= Floor;
+    }
+
+    /// Whether the sky is above it.
+    bool IsOpen()
+    {
+        return CeilingTexture < 0;
+    }
+
+    /// A copy at the brightness `light`.
+    GridCell Lit(double light)
+    {
+        var copy = this;
+        copy.Light = light;
+        return copy;
+    }
+}
+
+/// Where a ray of [GridMap.Cast] stopped.
+struct GridHit
+{
+    /// Whether it hit something before its end.
+    bool Hit;
+    /// The point where it stopped (at its end, when it hit nothing).
+    Vector2 Point;
+    /// How far that is from its start.
+    double Distance;
+    /// The cell it ran into (when it hit).
+    int CellX;
+    /// The cell it ran into (when it hit).
+    int CellY;
+}
+
+/// A map of square cells for a [Raycaster], each with its floor and ceiling ([GridCell]), and the textures, the sky
+/// and the fog that it is drawn with. Positions are in cells: (2.5, 3.5) is the middle of the cell in column 2, row
+/// 3; x grows to the right (east), y downwards (south).
+///
+/// ```
+/// var legend = Dictionary<char, GridCell>.Create();
+/// legend.Set('#', GridCell.Wall(0));
+/// legend.Set('.', GridCell.Room(0.0, 1.0, 1, 2, 0));
+/// legend.Set('=', GridCell.Room(0.3, 1.0, 1, 2, 0));   // a platform
+/// var map = try GridMap.FromRows(["#####", "#..=#", "#####"], legend);
+/// map.AddTextures(try assets.LoadSheet("textures.png", 32, 32));
+/// ```
+///
+/// Like a `List`, the copies of a map share its cells and textures.
+struct GridMap
+{
+    /// The number of columns.
+    int Width;
+    /// The number of rows.
+    int Height;
+    /// The cells, row by row.
+    GridCell[] Cells;
+    /// The textures that cells refer to by index.
+    List<Image> Textures;
+    /// A picture of the sky all around (its width is a full turn; its bottom row is at the horizon); empty: a gradient
+    /// from [GridMap.SkyColor] to the fog color.
+    Image Sky;
+    /// The color of the sky at the top, when there is no sky picture.
+    Color SkyColor;
+    /// The color things fade to with distance.
+    Color FogColor;
+    /// The distance (in cells) at which everything has faded into the fog; 0: no fog. The fog takes the light of the
+    /// cell it is seen in ([GridCell.Light]), so it darkens in dark rooms instead of glowing.
+    double FogDistance;
+    /// What lies beyond the edges of the map: a wall at first.
+    GridCell Outside;
+
+    /// A map of `width` x `height` cells that are all `fill`.
+    static GridMap Create(int width, int height, GridCell fill)
+    {
+        var cells = new GridCell[width * height];
+        for (var i = 0; i < cells.Length; i += 1)
+            cells[i] = fill;
+        return GridMap
+        {
+            Width = width,
+            Height = height,
+            Cells = cells,
+            Textures = List<Image>.Create(),
+            SkyColor = Color.FromRgb(0x4A7FC1u),
+            FogColor = Color.FromRgb(0x9FB8D0u),
+            FogDistance = 0.0,
+            Outside = GridCell.Wall(0),
+        };
+    }
+
+    /// A map from rows of text: each character is a cell of `legend`. Rows may differ in length; the map is as wide as
+    /// the longest, and the cells after a short row are [GridMap.Outside].
+    /// An error names a character that is not in the legend.
+    static Error<GridMap> FromRows(ReadOnlySlice<string> rows, Dictionary<char, GridCell> legend)
+    {
+        int width = 0;
+        foreach (var row in rows)
+            width = Math.Max(width, row.Length);
+        var map = Create(width, rows.Length, GridCell.Wall(0));
+        for (var y = 0; y < rows.Length; y += 1)
+        {
+            for (var x = 0; x < rows[y].Length; x += 1)
+            {
+                if (legend.TryGet(rows[y][x]) is GridCell cell)
+                    map.Cells[y * width + x] = cell;
+                else
+                    return error($"the character '{rows[y][x]}' in row {y + 1}, column {x + 1} is not in the legend");
+            }
+        }
+        return map;
+    }
+
+    /// Whether the cell (`x`, `y`) lies on the map.
+    bool Contains(int x, int y)
+    {
+        return x >= 0 && y >= 0 && x < Width && y < Height;
+    }
+
+    /// The cell (`x`, `y`); [GridMap.Outside] beyond the edges.
+    GridCell Get(int x, int y)
+    {
+        if (!Contains(x, y))
+            return Outside;
+        return Cells[y * Width + x];
+    }
+
+    /// The cell at the position `point`.
+    GridCell At(Vector2 point)
+    {
+        return Get((int)Math.Floor(point.X), (int)Math.Floor(point.Y));
+    }
+
+    /// Changes the cell (`x`, `y`); nothing beyond the edges.
+    void Set(int x, int y, GridCell cell)
+    {
+        if (Contains(x, y))
+            Cells[y * Width + x] = cell;
+    }
+
+    /// Adds a texture and returns its index.
+    int AddTexture(Image texture)
+    {
+        Textures.Add(texture);
+        return Textures.Count() - 1;
+    }
+
+    /// Adds every frame of `sheet` as a texture, in its order; returns the index of the first.
+    int AddTextures(SpriteSheet sheet)
+    {
+        int first = Textures.Count();
+        for (var i = 0; i < sheet.Count(); i += 1)
+        {
+            var frame = sheet.Frame(i);
+            Textures.Add(sheet.Image.Crop(frame.X, frame.Y, frame.Width, frame.Height));
+        }
+        return first;
+    }
+
+    /// The highest floor under a circle of `radius` at `center`: where something of that size stands.
+    double FloorUnder(Vector2 center, double radius)
+    {
+        double floor = -OpenSky;
+        int x0 = (int)Math.Floor(center.X - radius);
+        int x1 = (int)Math.Floor(center.X + radius);
+        int y0 = (int)Math.Floor(center.Y - radius);
+        int y1 = (int)Math.Floor(center.Y + radius);
+        for (var y = y0; y <= y1; y += 1)
+        {
+            for (var x = x0; x <= x1; x += 1)
+            {
+                var cell = Get(x, y);
+                if (!cell.IsClosed())
+                    floor = Math.Max(floor, cell.Floor);
+            }
+        }
+        return floor;
+    }
+
+    /// The lowest ceiling above a circle of `radius` at `center` ([OpenSky] under the open sky).
+    double CeilingUnder(Vector2 center, double radius)
+    {
+        double ceiling = OpenSky;
+        int x0 = (int)Math.Floor(center.X - radius);
+        int x1 = (int)Math.Floor(center.X + radius);
+        int y0 = (int)Math.Floor(center.Y - radius);
+        int y1 = (int)Math.Floor(center.Y + radius);
+        for (var y = y0; y <= y1; y += 1)
+        {
+            for (var x = x0; x <= x1; x += 1)
+            {
+                var cell = Get(x, y);
+                if (!cell.IsClosed() && !cell.IsOpen())
+                    ceiling = Math.Min(ceiling, cell.Ceiling);
+            }
+        }
+        return ceiling;
+    }
+
+    /// Whether a body with its feet at `feet`, `height` tall, can stand in the cell (`x`, `y`) when it can step up
+    /// `step`: the floor is low enough to step onto and there is room for its head.
+    bool CanEnter(int x, int y, double feet, double height, double step)
+    {
+        var cell = Get(x, y);
+        if (cell.IsClosed() || cell.Floor > feet + step)
+            return false;
+        if (cell.IsOpen())
+            return true;
+        return cell.Ceiling - Math.Max(cell.Floor, feet) >= height;
+    }
+
+    /// Moves a round body of `radius` at `position` by `delta`, first across, then up and down the map, and stops it at
+    /// the cells it cannot enter ([GridMap.CanEnter] with its `feet`, `height` and `step`), so that it slides along
+    /// walls. Returns the new position. Steps of at most half a cell a move are safe; split longer moves.
+    Vector2 Move(Vector2 position, Vector2 delta, double radius, double feet, double height, double step)
+    {
+        var p = position;
+        if (delta.X != 0.0)
+        {
+            double x = p.X + delta.X;
+            double edge = delta.X > 0.0 ? x + radius : x - radius;
+            int cx = (int)Math.Floor(edge);
+            int y0 = (int)Math.Floor(p.Y - radius);
+            int y1 = (int)Math.Floor(p.Y + radius - 0.000001);
+            for (var cy = y0; cy <= y1; cy += 1)
+            {
+                if (!CanEnter(cx, cy, feet, height, step))
+                {
+                    x = delta.X > 0.0 ? (double)cx - radius - 0.0001 : (double)(cx + 1) + radius + 0.0001;
+                    break;
+                }
+            }
+            p.X = x;
+        }
+        if (delta.Y != 0.0)
+        {
+            double y = p.Y + delta.Y;
+            double edge = delta.Y > 0.0 ? y + radius : y - radius;
+            int cy = (int)Math.Floor(edge);
+            int x0 = (int)Math.Floor(p.X - radius);
+            int x1 = (int)Math.Floor(p.X + radius - 0.000001);
+            for (var cx = x0; cx <= x1; cx += 1)
+            {
+                if (!CanEnter(cx, cy, feet, height, step))
+                {
+                    y = delta.Y > 0.0 ? (double)cy - radius - 0.0001 : (double)(cy + 1) + radius + 0.0001;
+                    break;
+                }
+            }
+            p.Y = y;
+        }
+        return p;
+    }
+
+    /// Follows a ray from `from` in the direction `direction` at the height `z` for at most `maxDistance` cells, and
+    /// stops at the first cell that blocks that height (a wall, a floor above `z` or a ceiling below it): a line of
+    /// sight, a shot, what the player looks at.
+    GridHit Cast(Vector2 from, Vector2 direction, double maxDistance, double z)
+    {
+        double length = direction.Length();
+        if (length == 0.0)
+            return GridHit { Point = from };
+        double dx = direction.X / length;
+        double dy = direction.Y / length;
+        int x = (int)Math.Floor(from.X);
+        int y = (int)Math.Floor(from.Y);
+        double deltaX = dx == 0.0 ? 1e30 : Math.Abs(1.0 / dx);
+        double deltaY = dy == 0.0 ? 1e30 : Math.Abs(1.0 / dy);
+        int stepX = dx < 0.0 ? -1 : 1;
+        int stepY = dy < 0.0 ? -1 : 1;
+        double sideX = dx < 0.0 ? (from.X - (double)x) * deltaX : ((double)(x + 1) - from.X) * deltaX;
+        double sideY = dy < 0.0 ? (from.Y - (double)y) * deltaY : ((double)(y + 1) - from.Y) * deltaY;
+        while (true)
+        {
+            double distance;
+            if (sideX < sideY)
+            {
+                distance = sideX;
+                sideX += deltaX;
+                x += stepX;
+            }
+            else
+            {
+                distance = sideY;
+                sideY += deltaY;
+                y += stepY;
+            }
+            if (distance > maxDistance)
+                break;
+            var cell = Get(x, y);
+            bool blocks = cell.IsClosed() || z < cell.Floor || (!cell.IsOpen() && z > cell.Ceiling);
+            if (blocks)
+            {
+                return GridHit
+                {
+                    Hit = true,
+                    Point = Vector2.Create(from.X + dx * distance, from.Y + dy * distance),
+                    Distance = distance,
+                    CellX = x,
+                    CellY = y,
+                };
+            }
+            if (!Contains(x, y))
+                break;
+        }
+        return GridHit { Point = Vector2.Create(from.X + dx * maxDistance, from.Y + dy * maxDistance), Distance = maxDistance };
+    }
+}

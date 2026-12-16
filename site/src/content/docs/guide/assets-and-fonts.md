@@ -2,7 +2,7 @@
 title: Assets and fonts
 description: Loading images, sheets, text and fonts from a folder or from the executable; image fonts.
 sidebar:
-  order: 10
+  order: 11
 ---
 
 ## Files by name

@@ -1,6 +1,6 @@
 // Sandbox: a playground for Pyrite. A title screen, a level with a small solar system, a ship with a turret and a
-// camera that follows it (the scene graph, transformations of nodes and their children), and a platform level (a tile
-// map and collisions, an animated player, a font from an image). Its pictures, sound effects and the platform level are
+// camera that follows it (the scene graph, transformations of nodes and their children), a platform level (a tile
+// map and collisions, an animated player, a font from an image), and a courtyard in first-person 3D (the raycaster). Its pictures, sound effects and the platform level are
 // files in assets/, built into the program; its music is made from notes (Sounds.cshift). It also shows how a game
 // switches between its screens, and input actions: the screens ask for actions (Controls.cshift), and
 // assets/controls.txt sets their keys.
@@ -9,6 +9,7 @@
 //
 //   title:  Enter     the solar system
 //           P         the platform level
+//           C         the courtyard (3D)
 //           Esc       quit
 //   level:  arrows / WASD   fly (left and right turn)
 //           Q / E           turn the turret
@@ -19,13 +20,18 @@
 //   platforms: arrows / AD   run
 //           Space / Up / W  jump (hold it for a higher jump)
 //           Esc             back to the title
+//   courtyard: arrows / WASD  walk and turn
+//           Q / E           step aside
+//           Space           jump
+//           right mouse button held, Page Up / Page Down   look around, up and down
+//           Esc             back to the title
 //   everywhere: M           the sound on and off
 
 const int Width = 320;
 const int Height = 180;
 
 /// The screens of the game; the current one gets the frames and switches with `frame.SwitchTo`.
-union Screen : IScreen<Screen> { TitleScreen, LevelScreen, PlatformScreen }
+union Screen : IScreen<Screen> { TitleScreen, LevelScreen, PlatformScreen, CourtyardScreen }
 
 // the files of assets/ are part of the program; a folder 'assets' (next to the program, or where it is started) wins,
 // so changed files show without a rebuild

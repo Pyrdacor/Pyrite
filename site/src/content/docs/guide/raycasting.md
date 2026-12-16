@@ -1,0 +1,116 @@
+---
+title: 3D with the raycaster
+description: A first-person view of a grid map with floor and ceiling heights per cell, textures, sky, fog and billboards.
+sidebar:
+  order: 8
+---
+
+Pyrite draws first-person 3D in the style of the early 90s. A [`GridMap`](../../reference/raycasting/gridmap/) of
+square cells is seen through a [`Camera3D`](../../reference/raycasting/camera3d/) and drawn by a
+[`Raycaster`](../../reference/raycasting/raycaster/). Every cell has its own floor and ceiling height. That gives
+steps, platforms, pools, low doorways, tall halls and open courtyards under the sky. Things and characters are
+[`Billboard`](../../reference/raycasting/billboard/)s: pictures that always face the camera.
+
+## Cells
+
+A [`GridCell`](../../reference/raycasting/gridcell/) has a floor and a ceiling height (one unit is the side of a
+cell), a texture for each of them and one for its sides, and a brightness:
+
+| Made with | Is |
+|---|---|
+| `GridCell.Room(floor, ceiling, floorTexture, ceilingTexture, wallTexture)` | a room |
+| `GridCell.Open(floor, wallHeight, floorTexture, wallTexture)` | open ground under the sky |
+| `GridCell.Wall(texture)` | a wall, as high as the cell it is seen from |
+| `cell.Lit(0.6)` | a darker copy (1 is full light) |
+
+The **sides** of a cell show its `WallTexture` wherever a neighbor sees them:
+- the side of a higher floor, which is a step or a platform;
+- the lintel above a lower ceiling, which is a doorway;
+- a whole wall.
+
+Under the sky, `Ceiling` is the height that the walls of the neighbors reach, such as the top of the wall around a
+courtyard or of the facade above a door. A cell whose ceiling is not above its floor is closed: a wall.
+
+## A map from text
+
+```cshift
+var legend = Dictionary<char, GridCell>.Create();
+legend.Set('#', GridCell.Wall(0));
+legend.Set('.', GridCell.Room(0.0, 1.0, 1, 2, 0));
+legend.Set('=', GridCell.Room(0.3, 1.0, 1, 2, 0));    // a platform, 0.3 high
+legend.Set('d', GridCell.Room(0.0, 0.8, 1, 2, 0));    // a doorway, lower than the rooms
+legend.Set('w', GridCell.Open(-0.5, 1.3, 3, 0));      // a pool under the sky
+
+var map = try GridMap.FromRows(try assets.LoadLines("level.txt"), legend);
+map.AddTextures(try assets.LoadSheet("textures.png", 32, 32));   // textures 0, 1, 2, ...
+map.Sky = try assets.LoadImage("sky.png");
+map.FogColor = Color.FromRgb(0xBCD4E6u);
+map.FogDistance = 22.0;
+```
+
+Positions are in cells: `(2.5, 3.5)` is the middle of the cell in column 2, row 3. x grows to the east, y to the
+south. The **sky** picture goes once around (its width is a full turn), and its bottom row lies at the horizon. Without
+one, the sky is a gradient from `SkyColor` to the fog color. The **fog** takes the light of the cell it is seen in, so
+it darkens in dark rooms instead of glowing.
+
+## Drawing
+
+```cshift
+var raycaster = Raycaster.Create();
+
+void Draw(ref Renderer2D renderer)
+{
+    var camera = Camera3D.Create(Position, Feet + 0.55, Angle);   // where, the height of the eye, the direction
+    camera.Pitch = Pitch;                                         // looking up (+) or down (-)
+    raycaster.Render(renderer.Screen, Map, camera, billboards);
+    renderer.Canvas.Text(font, 4, 4, "HEALTH 100", Color.White());   // a HUD on top
+}
+```
+
+`Angle` is in radians: 0 looks east, π/2 south, and growing turns right. `FieldOfView` is 66 degrees. `Pitch` moves
+the horizon by a share of the picture, so the walls stay upright, as in the games of that time.
+`camera.Project(point, z, width, height)` tells where a point of the world appears in the picture: for names over
+heads, or markers.
+
+How it works: for each column of the picture, a ray walks across the cells. In each cell it draws the floor and the
+ceiling between the cell's edges. Where the next floor is higher, it draws a step; where the next ceiling is lower,
+it draws a lintel. Each time, it narrows the rows of the column that are still open, until they close or a wall
+stops the ray. Every pixel keeps its distance, so a billboard is covered pixel by pixel, also above a low wall.
+At 320 x 180 a frame takes about a millisecond.
+
+## Billboards
+
+```cshift
+var tree = Billboard.Create(art.Things, 0, Vector2.Create(4.5, 2.5), 0.0, 1.0, 1.5);   // frame 0, 1 x 1.5 cells
+var gem = Billboard.Create(art.Crystal, frame, position, floor + hover, 0.22, 0.33);
+```
+
+A billboard stands with the middle of its foot at `Position` and the height `Z`. Transparent pixels show what is
+behind; half-transparent ones blend. `WithFrame` switches the frame (an animation), `Mirrored` flips it, and
+`Hidden` leaves it out. Pass all billboards to `Render` each frame; it sorts them itself.
+
+## Moving and looking
+
+```cshift
+// round body: radius 0.2, feet at Feet, 0.7 tall, steps up to 0.3
+Position = Map.Move(Position, delta, 0.2, Feet, 0.7, 0.3);
+double floor = Map.FloorUnder(Position, 0.2);      // where it stands
+double ceiling = Map.CeilingUnder(Position, 0.2);  // OpenSky under the sky
+```
+
+`Move` goes across first, then up and down the map. It stops at cells the body cannot enter, so it slides along
+walls: a floor higher than one step, or a ceiling too low for its height. Keep a move under half a cell and split
+longer ones. Falling and jumping are up to the game: compare the feet with `FloorUnder` and add gravity. The
+[Sandbox](../sandbox/) does it in `CourtyardScreen.cshift`.
+
+`Map.Cast(from, direction, maxDistance, z)` follows a ray at the height `z` to the first cell that blocks it: a
+line of sight, a shot, or the wall the player looks at.
+
+## Good to know
+
+- Everything beyond the edges of the map is `map.Outside`, which is a wall at first.
+- Textures repeat once per cell on floors and ceilings, and once per unit of height on walls. They are aligned to
+  the world, so the bricks of neighboring walls meet.
+- Sides that face north or south are drawn darker (`raycaster.SideShade`, 0.8), so corners stand out.
+- Where a lintel faces the open sky, everything above the lintel is cut off. A tower far behind a doorway shows
+  only below the top of the facade.

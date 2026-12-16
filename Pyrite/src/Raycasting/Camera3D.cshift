@@ -1,0 +1,79 @@
+namespace Pyrite;
+
+/// Where a point appears in the picture of a [Camera3D] ([Camera3D.Project]).
+struct Projection
+{
+    /// The point in the picture, in pixels.
+    Vector2 Screen;
+    /// How far in front of the eye it is, in cells (along the direction of the camera).
+    double Depth;
+}
+
+/// The eye that a [Raycaster] looks through: where it stands on a [GridMap], how high, which way it looks, and how
+/// wide it sees.
+struct Camera3D
+{
+    /// The position on the map, in cells.
+    Vector2 Position;
+    /// The height of the eye (the floor of the cell plus the height of the eye above it).
+    double Z;
+    /// The direction it looks in, in radians: 0 east (+x), π/2 south (+y); growing turns it to the right.
+    double Angle;
+    /// How far it looks up (positive) or down, as a share of the picture's height that the horizon moves: 0.25 lifts
+    /// the horizon a quarter of the picture. Walls stay upright (the picture is shifted, not tilted).
+    double Pitch;
+    /// How wide it sees, in radians (π/3: 60 degrees).
+    double FieldOfView;
+
+    /// A camera at `position` with the eye at `z`, looking in the direction `angle`, 66 degrees wide.
+    static Camera3D Create(Vector2 position, double z, double angle)
+    {
+        return Camera3D { Position = position, Z = z, Angle = angle, FieldOfView = 66.0 * Math.PI / 180.0 };
+    }
+
+    /// The direction it looks in, of length 1.
+    Vector2 Forward()
+    {
+        return Vector2.Create(Math.Cos(Angle), Math.Sin(Angle));
+    }
+
+    /// The direction to its right, of length 1.
+    Vector2 Right()
+    {
+        return Vector2.Create(-Math.Sin(Angle), Math.Cos(Angle));
+    }
+
+    /// Turns it by `radians` (to the right when positive).
+    void Turn(double radians)
+    {
+        Angle += radians;
+        // keep the angle small, so that it stays precise however long the game turns
+        Angle -= 2.0 * Math.PI * Math.Floor(Angle / (2.0 * Math.PI));
+    }
+
+    /// The distance in pixels from the eye to a picture `width` pixels wide: how large things one cell away look.
+    double FocalLength(int width)
+    {
+        return (double)width / 2.0 / Math.Tan(FieldOfView / 2.0);
+    }
+
+    /// The row of the horizon in a picture `height` pixels high.
+    double Horizon(int height)
+    {
+        return (double)height / 2.0 + Pitch * (double)height;
+    }
+
+    /// Where the point `point` at the height `z` appears in a picture of `width` x `height` pixels (x, y), and how far
+    /// in front of the eye it is; `null` behind the eye. For names over heads, markers, aiming.
+    Optional<Projection> Project(Vector2 point, double z, int width, int height)
+    {
+        var relative = point.Subtract(Position);
+        double depth = relative.Dot(Forward());
+        if (depth <= 0.01)
+            return null;
+        double focal = FocalLength(width);
+        double x = (double)width / 2.0 + relative.Dot(Right()) * focal / depth;
+        double y = Horizon(height) + (Z - z) * focal / depth;
+        return Projection { Screen = Vector2.Create(x, y), Depth = depth };
+    }
+}
