@@ -1,9 +1,9 @@
 ---
 title: Pyrite
-description: A 2D game framework for CShift — scenes, sprites, tile maps, input actions and assets.
+description: A 2D game framework for CShift — scenes, sprites, tile maps, input actions, sound and assets.
 template: splash
 hero:
-  tagline: A 2D game framework for CShift. Scenes with a scene graph, sprites that turn and scale, tile maps with collisions, input actions and assets — in a few hundred lines of your own game code.
+  tagline: A 2D game framework for CShift. Scenes with a scene graph, sprites that turn and scale, tile maps with collisions, input actions, sound and assets — in a few hundred lines of your own game code.
   actions:
     - text: Get started
       link: guide/getting-started/
@@ -58,6 +58,10 @@ import { Card, CardGrid } from "@astrojs/starlight/components";
     Sparks, smoke, dust and trails: emitters on nodes, bursts that clean up after themselves, particles that stay in
     the world or move with their node.
   </Card>
+  <Card title="Sound" icon="seti:audio">
+    Effects and music from WAV files or a built-in synthesizer, mixed with volume, panning and pitch; music that
+    fades over to the next piece.
+  </Card>
   <Card title="Screens" icon="list-format">
     A title, levels and menus as screens of one union; a screen switches to the next with `frame.SwitchTo`.
   </Card>
@@ -65,4 +69,4 @@ import { Card, CardGrid } from "@astrojs/starlight/components";
 
 Pyrite is written in [CShift](https://github.com/Robert-Schneckenhaus/CShift), a C#-like language that compiles to
 native code: structs only, automatic reference counting, no exceptions. It runs on Windows and Linux. A 3D renderer in
-the style of the early 90s and sound are planned.
+the style of the early 90s is planned.

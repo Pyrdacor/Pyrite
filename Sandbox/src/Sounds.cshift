@@ -1,0 +1,97 @@
+/// The sounds of the Sandbox: the effects are WAV files in `assets/` (made once by a [Synth]; edit or replace them
+/// with any sound editor), the music is made by a [Synth] from notes when the game loads.
+struct SoundBank
+{
+    /// A menu choice.
+    Sound Select;
+    /// A box falls into space.
+    Sound Drop;
+    /// A box explodes.
+    Sound Explosion;
+    /// The engine of the ship: a second of rumble that loops.
+    Sound Thrust;
+    /// The player jumps.
+    Sound Jump;
+    /// The player collects a coin.
+    Sound Coin;
+    /// The player lands hard.
+    Sound Land;
+    /// The player falls into a pit.
+    Sound Fall;
+    /// The music of the title and the solar system.
+    Sound Theme;
+    /// The music of the platform level.
+    Sound Platforms;
+
+    /// Loads the effects of `assets` and makes the music.
+    static Error<SoundBank> Load(Assets assets)
+    {
+        return SoundBank
+        {
+            Select = try assets.LoadSound("select.wav"),
+            Drop = try assets.LoadSound("drop.wav"),
+            Explosion = try assets.LoadSound("explosion.wav"),
+            Thrust = try assets.LoadSound("thrust.wav"),
+            Jump = try assets.LoadSound("jump.wav"),
+            Coin = try assets.LoadSound("coin.wav"),
+            Land = try assets.LoadSound("land.wav"),
+            Fall = try assets.LoadSound("fall.wav"),
+            Theme = try Theme(),
+            Platforms = try PlatformTheme(),
+        };
+    }
+
+    /// The music of the title: slow arpeggios over long bass notes, in A minor; 32 beats that loop.
+    static Error<Sound> Theme()
+    {
+        var lead = Synth.Create(Wave.Triangle, 0.0, 0.2);
+        lead.Attack = 0.01;
+        lead.Release = 0.18;
+        lead.Volume = 0.3;
+        var bass = Synth.Create(Wave.Triangle, 0.0, 1.0);
+        bass.Attack = 0.05;
+        bass.Release = 0.6;
+        bass.Volume = 0.35;
+        double beat = 0.22;
+        Sound[] parts =
+        [
+            try lead.Melody("A4 C5 E5 A5 G5 E5 C5 E5 | F4 A4 C5 F5 E5 C5 A4 C5 | C5 E5 G5 C6 B5 G5 E5 G5 | B4 D5 E5 G#5 B5:2 E5:2", beat),
+            try bass.Melody("A2:8 | F2:8 | C3:8 | E2:8", beat),
+        ];
+        return Sound.Mix(parts);
+    }
+
+    /// The music of the platform level: a quick tune on a thin square wave over a bouncing bass; 32 beats that loop.
+    static Error<Sound> PlatformTheme()
+    {
+        var lead = Synth.Create(Wave.Square, 0.0, 0.1);
+        lead.Duty = 0.25;
+        lead.Attack = 0.005;
+        lead.Release = 0.06;
+        lead.Volume = 0.16;
+        var bass = Synth.Create(Wave.Triangle, 0.0, 0.1);
+        bass.Attack = 0.005;
+        bass.Release = 0.08;
+        bass.Volume = 0.4;
+        double beat = 0.15;
+        Sound[] parts =
+        [
+            try lead.Melody("C5 - E5 G5 - E5 G5 C6 | B4 - D5 G5 - D5 F5 G5 | A4 - C5 E5 - C5 E5 A5 | F5 E5 D5 C5 D5:2 G4:2", beat),
+            try bass.Melody("C3 - C3 - G2 - G2 - | G2 - G2 - D3 - D3 - | A2 - A2 - E3 - E3 - | F2 - F2 - G2 - G2 -", beat),
+        ];
+        return Sound.Mix(parts);
+    }
+}
+
+/// Plays `sound` as a sound of the menus.
+void PlayInterface(Mixer audio, Sound sound)
+{
+    audio.Play(Voice.Of(sound).In(SoundGroup.Interface));
+}
+
+/// The keys that work on every screen: the sound on and off.
+void CommonKeys(const ref Actions<Action> actions, Mixer audio)
+{
+    if (actions.JustPressed(Action.Mute))
+        audio.SetMuted(!audio.IsMuted());
+}

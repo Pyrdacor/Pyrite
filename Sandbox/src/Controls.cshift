@@ -29,7 +29,9 @@ enum Action : int32
     /// The platform level (on the title).
     Platforms,
     /// Back to the title; on the title: quit.
-    Back
+    Back,
+    /// The sound on and off (every screen).
+    Mute
 }
 
 /// The keys of the actions when `assets/controls.txt` does not change them.
@@ -56,6 +58,7 @@ InputMap<Action> DefaultControls()
     map.Bind(Action.Start, Key.Enter);
     map.Bind(Action.Platforms, Key.P);
     map.Bind(Action.Back, Key.Escape);
+    map.Bind(Action.Mute, Key.M);
     return map;
 }
 

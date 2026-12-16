@@ -25,6 +25,7 @@ const areas = [
     ["Scene", "Scene graph"],
     ["Tweens", "Tweens and timers"],
     ["Particles", "Particles"],
+    ["Audio", "Sound"],
     ["Rendering", "Rendering"],
     ["Tiles", "Tile maps"],
     ["Input", "Input"],

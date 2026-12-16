@@ -2,7 +2,7 @@
 title: Rendering
 description: Renderer2D, drawing a HUD, and checking pictures without a window.
 sidebar:
-  order: 10
+  order: 11
 ---
 
 ## The renderer

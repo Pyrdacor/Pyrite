@@ -1,8 +1,8 @@
 namespace Pyrite;
 
 /// Where a game's files come from: a folder on disk, the program's own embedded files, or both (the folder first,
-/// so that changed files show without a rebuild, and the embedded copies where the folder is missing). Images are
-/// loaded once: asking again for the same file gives the same image.
+/// so that changed files show without a rebuild, and the embedded copies where the folder is missing). Images and
+/// sounds are loaded once: asking again for the same file gives the same one.
 ///
 /// Like a `List`, the assets share their cache with their copies.
 ///
@@ -22,25 +22,26 @@ struct Assets
     ReadOnlySlice<string> _names;
     ReadOnlySlice<ReadOnlySlice<uint8>> _files;
     Dictionary<string, Image> _images;
+    Dictionary<string, Sound> _sounds;
 
     /// The files in `folder`. A relative folder is looked for in the current directory, then next to the program and
     /// one folder above it (a program in `bin/` finds the `assets` of its project from anywhere).
     static Assets FromFolder(string folder)
     {
-        return Assets { Folder = Find(folder), _images = Dictionary<string, Image>.Create() };
+        return Assets { Folder = Find(folder), _images = Dictionary<string, Image>.Create(), _sounds = Dictionary<string, Sound>.Create() };
     }
 
     /// The embedded files `files` with the names `names` (from `embed` and `embed_filenames` with the same pattern).
     static Assets Embedded(ReadOnlySlice<string> names, ReadOnlySlice<ReadOnlySlice<uint8>> files)
     {
-        return Assets { Folder = "", _names = names, _files = files, _images = Dictionary<string, Image>.Create() };
+        return Assets { Folder = "", _names = names, _files = files, _images = Dictionary<string, Image>.Create(), _sounds = Dictionary<string, Sound>.Create() };
     }
 
     /// The files in `folder` if it exists (see [Assets.FromFolder]), and the embedded files for any file that is not
     /// there.
     static Assets Create(string folder, ReadOnlySlice<string> names, ReadOnlySlice<ReadOnlySlice<uint8>> files)
     {
-        return Assets { Folder = Find(folder), _names = names, _files = files, _images = Dictionary<string, Image>.Create() };
+        return Assets { Folder = Find(folder), _names = names, _files = files, _images = Dictionary<string, Image>.Create(), _sounds = Dictionary<string, Sound>.Create() };
     }
 
     /// The folder `folder` as it is found from the current directory, next to the program or one folder above it;
@@ -124,6 +125,19 @@ struct Assets
             return error($"the asset '{name}': {decoded.Message}");
         _images.Set(name, image);
         return image;
+    }
+
+    /// The sound `name` (a WAV file, see [Sound.FromWav]), loaded once.
+    Error<Sound> LoadSound(string name)
+    {
+        if (_sounds.TryGet(name) is Sound cached)
+            return cached;
+        var bytes = try LoadBytes(name);
+        var decoded = Sound.FromWav(bytes);
+        if (decoded is not Sound sound)
+            return error($"the asset '{name}': {decoded.Message}");
+        _sounds.Set(name, sound);
+        return sound;
     }
 
     /// The image `name` as a sprite sheet of frames of `frameWidth` x `frameHeight` pixels.

@@ -52,6 +52,13 @@ generated from the `///` comments (`cshiftc doc` rejects `@error` with free text
 - Particles: a `ParticleEmitter` lives in a node's `ParticlesVisual`; `Scene.Update` moves them (with the node's world
   matrix, for particles in world space) and writes the visual back, like animated sprites. World-space particles are
   drawn through the camera alone. Each emitter seeds its `Random` from a global counter.
+- Sound: `Pyrite/src/Audio` on `System.Audio.AudioOutput` (44100 Hz stereo, opened by `App.Run`, filled about 60 ms
+  ahead after each `Update`, more after an underrun). The `Mixer` keeps its state in a one-element array, so copies
+  (`frame.Audio`) share it, and every method tolerates the zero value (`new Frame<T>()` in tests). A machine without
+  sound gets a silent mixer that still advances its voices. `PlayMusic` of the playing music changes nothing (compared
+  by `Sound.Id`: arrays cannot be compared with `==`), so screens ask for their music every frame. The Sandbox's
+  effects are WAVs in `assets/` made once by a scratch program with `Synth` (now sources); its music is made from
+  notes at load time (`Sounds.cshift`).
 - Checking what a window program draws without a screen: render screens into `Renderer2D.Screen` from a small
   program and `Image.Save` them as PNG (a scratch project can list single source files of the Sandbox).
 
@@ -59,4 +66,3 @@ generated from the `///` comments (`cshiftc doc` rejects `@error` with free text
 
 - 3D: a raycaster with per-cell floor/ceiling heights or a sector/portal renderer (Build-style); objects as
   billboards. Not decided yet.
-- Sound later (System.Audio).

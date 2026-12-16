@@ -33,6 +33,7 @@ struct PlatformScreen : IScreen<Screen>
     List<Coin> Coins;
     int CoinCount;
     double Time;
+    Random Random;
 
     static PlatformScreen Create(Art art)
     {
@@ -83,6 +84,7 @@ struct PlatformScreen : IScreen<Screen>
             Start = start,
             Coins = coins,
             CoinCount = coins.Count(),
+            Random = Random.Create(11),
         };
         level._Respawn();
         level._FollowPlayer(Width, Height);
@@ -91,9 +93,13 @@ struct PlatformScreen : IScreen<Screen>
 
     void Update(ref Frame<Screen> frame)
     {
+        // the music of the level fades in while the theme of the title fades out
+        frame.Audio.PlayMusic(Art.Sounds.Platforms, 1.0);
         var actions = Art.Controls.Read(frame.Input);
+        CommonKeys(actions, frame.Audio);
         if (actions.JustPressed(Action.Back))
         {
+            PlayInterface(frame.Audio, Art.Sounds.Select);
             frame.SwitchTo(TitleScreen.Create(Art));
             return;
         }
@@ -102,17 +108,24 @@ struct PlatformScreen : IScreen<Screen>
         Time += dt;
 
         _Run(actions, dt);
-        _Jump(actions, dt);
+        if (_Jump(actions, dt))
+            frame.Audio.Play(Voice.Of(Art.Sounds.Jump).Pitched(0.95 + 0.1 * Random.NextDouble()));
         var move = Map.Move(Body, Velocity.Scale(dt));
         Body = move.Box;
         if (move.HitBottom && Velocity.Y > 150.0)
+        {
             _Dust(); // a hard landing kicks up dust
+            frame.Audio.Play(Art.Sounds.Land, Math.Min(Velocity.Y / MaxFall, 1.0), 0.0);
+        }
         if (move.HitBottom || move.HitTop)
             Velocity.Y = 0.0;
         if (move.HitLeft || move.HitRight)
             Velocity.X = 0.0;
         if (Body.Y > (double)Map.Height() + 60.0)
+        {
+            frame.Audio.Play(Art.Sounds.Fall);
             _Respawn(); // fell into a pit
+        }
         Scene.SetPosition(Player, Body.Center());
         if (!Map.StandsOn(Body))
             Scene.Play(Player, Jumping());
@@ -122,7 +135,7 @@ struct PlatformScreen : IScreen<Screen>
             Scene.Play(Player, Stand());
         Scene.Update(dt);
 
-        _CollectCoins();
+        _CollectCoins(frame.Audio);
         _FollowPlayer(frame.Width, frame.Height);
     }
 
@@ -152,17 +165,19 @@ struct PlatformScreen : IScreen<Screen>
             Scene.SetFlip(Player, direction < 0.0 ? Flip.Horizontal : Flip.None); // face the way the player runs
     }
 
-    void _Jump(const ref Actions<Action> actions, double dt)
+    bool _Jump(const ref Actions<Action> actions, double dt)
     {
         bool jumpKey = actions.IsDown(Action.Jump);
-        if (actions.JustPressed(Action.Jump) && Map.StandsOn(Body))
+        bool jumped = actions.JustPressed(Action.Jump) && Map.StandsOn(Body);
+        if (jumped)
             Velocity.Y = -JumpSpeed;
         // letting go of the key early makes a lower jump: the player falls back sooner
         double gravity = Velocity.Y < 0.0 && !jumpKey ? 2.5 * Gravity : Gravity;
         Velocity.Y = Math.Min(Velocity.Y + gravity * dt, MaxFall);
+        return jumped;
     }
 
-    void _CollectCoins()
+    void _CollectCoins(Mixer audio)
     {
         for (var i = Coins.Count() - 1; i >= 0; i -= 1)
         {
@@ -171,6 +186,8 @@ struct PlatformScreen : IScreen<Screen>
             {
                 // a collected coin turns to the front, floats up and fades out; the last tween removes it
                 Coins.RemoveAt(i);
+                // each coin a little higher than the one before
+                audio.Play(Voice.Of(Art.Sounds.Coin).Pitched(1.0 + 0.04 * (double)((CoinCount - Coins.Count() - 1) % 8)));
                 var sparkle = ParticleEmitter.Sparks(Color.FromRgb(0xFFE36Bu));
                 sparkle.SpeedMin = 25.0;
                 sparkle.SpeedMax = 70.0;

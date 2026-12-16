@@ -1,0 +1,237 @@
+namespace Pyrite;
+
+// a mono sound of `frames` frames that all have the sample `value`, at 1000 frames a second
+Sound _Constant(int frames, int value)
+{
+    var samples = new int16[frames];
+    for (var i = 0; i < frames; i += 1)
+        samples[i] = (int16)value;
+    return Sound.Create(samples, 1, 1000);
+}
+
+double _Hz(string note)
+{
+    if (Synth.NoteFrequency(note) is double hz)
+        return hz;
+    return 0.0;
+}
+
+test "a sound comes back the same from a WAV file"
+{
+    int16[] samples = [0, 1000, -1000, 32767, -32768, 5, -5, 42];
+    var sound = Sound.Create(samples, 2, 22050);
+    var wav = sound.ToWav();
+    Assert.Equal(44 + 16, wav.Length);
+    if (Sound.FromWav(wav) is Sound back)
+    {
+        Assert.Equal(2, back.Channels);
+        Assert.Equal(22050, back.SampleRate);
+        Assert.Equal(4, back.Frames());
+        for (var i = 0; i < samples.Length; i += 1)
+            Assert.Equal((int)samples[i], (int)back.Samples[i]);
+        Assert.Equal(-1000, back.At(1, 0));
+        Assert.Equal(-32768, back.At(2, 0));
+        Assert.Equal(5, back.At(2, 1));
+    }
+    else
+        Assert.Fail("the WAV file reads back");
+}
+
+test "8-bit WAV files have samples without sign, and garbage is no WAV file"
+{
+    var wav = Sound.Create(new int16[3], 1, 8000).ToWav();
+    // make it 8 bits: 3 bytes of data
+    wav[34] = 8;
+    wav[32] = 1;
+    wav[40] = 3;
+    wav[44] = 128;   // the middle: 0
+    wav[45] = 255;   // nearly the top
+    wav[46] = 0;     // the bottom
+    if (Sound.FromWav(wav) is Sound sound)
+    {
+        Assert.Equal(3, sound.Frames());
+        Assert.Equal(0, (int)sound.Samples[0]);
+        Assert.Equal(127 * 256, (int)sound.Samples[1]);
+        Assert.Equal(-32768, (int)sound.Samples[2]);
+    }
+    else
+        Assert.Fail("the 8-bit file reads");
+    uint8[] garbage = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
+    Assert.True(Sound.FromWav(garbage) is error);
+}
+
+test "sounds join, mix and scale"
+{
+    var a = _Constant(3, 100);
+    var b = _Constant(2, 30000);
+    var joined = a.Then(b);
+    Assert.Equal(5, joined.Frames());
+    Assert.Equal(30000, (int)joined.Samples[4]);
+    Sound[] parts = [a, b];
+    var mixed = Sound.Mix(parts);
+    Assert.Equal(3, mixed.Frames());
+    Assert.Equal(30100, (int)mixed.Samples[0]);
+    Assert.Equal(100, (int)mixed.Samples[2]);
+    Assert.Equal(32767, (int)b.Scaled(2.0).Samples[0]);   // clipped
+    Assert.True(a.Id != b.Id);
+    var copy = a;
+    Assert.True(copy.Id == a.Id);
+}
+
+test "a mixer plays a voice with its volume and panning"
+{
+    var audio = Mixer.Silent(1000);
+    Assert.True(audio.IsSilent());
+    audio.Play(_Constant(100, 10000), 0.5, -1.0);
+    var samples = audio.Mix(4);
+    Assert.Equal(8, samples.Length);
+    Assert.Equal(5000, (int)samples[0]);   // left
+    Assert.Equal(0, (int)samples[1]);      // right
+    audio.SetGroupVolume(SoundGroup.Effects, 0.0);
+    Assert.Equal(0, (int)audio.Mix(1)[0]);
+    audio.SetGroupVolume(SoundGroup.Effects, 1.0);
+    audio.SetMuted(true);
+    Assert.Equal(0, (int)audio.Mix(1)[0]);
+    audio.SetMuted(false);
+    audio.SetVolume(0.5);
+    Assert.Equal(2500, (int)audio.Mix(1)[0]);
+}
+
+test "a voice ends with its sound unless it loops"
+{
+    var audio = Mixer.Silent(1000);
+    var once = audio.Play(_Constant(100, 1000));
+    var loop = audio.Play(Voice.Of(_Constant(100, 1000)).Looped());
+    Assert.Equal(2, audio.VoiceCount());
+    audio.Update(0.05);
+    Assert.True(audio.IsPlaying(once));
+    audio.Update(0.06);
+    Assert.False(audio.IsPlaying(once));
+    Assert.True(audio.IsPlaying(loop));
+    audio.Update(1.0);
+    Assert.True(audio.IsPlaying(loop));
+    audio.Stop(loop);
+    Assert.Equal(0, audio.VoiceCount());
+}
+
+test "pitch and sample rate change how long a voice plays"
+{
+    var audio = Mixer.Silent(1000);
+    var fast = audio.Play(Voice.Of(_Constant(100, 1000)).Pitched(2.0));
+    // 22050 frames a second: 100 frames last a 220th of a second, as long at a mixer of 1000 frames a second
+    var other = audio.Play(Sound.Create(new int16[2205], 1, 22050));
+    audio.Update(0.04);
+    Assert.True(audio.IsPlaying(fast));
+    Assert.True(audio.IsPlaying(other));
+    audio.Update(0.02);
+    Assert.False(audio.IsPlaying(fast));
+    Assert.True(audio.IsPlaying(other));
+    audio.Update(0.05);
+    Assert.False(audio.IsPlaying(other));
+}
+
+test "a voice fades out and stops"
+{
+    var audio = Mixer.Silent(1000);
+    var voice = audio.Play(Voice.Of(_Constant(100, 10000)).Looped());
+    audio.Stop(voice, 0.5);
+    audio.Update(0.25);
+    if (audio.VoiceOf(voice) is Voice v)
+        Assert.True(v.Volume > 0.45 && v.Volume < 0.55);
+    else
+        Assert.Fail("it still plays halfway through the fade");
+    audio.Update(0.3);
+    Assert.False(audio.IsPlaying(voice));
+}
+
+test "music plays once and fades over to the next"
+{
+    var audio = Mixer.Silent(1000);
+    var theme = _Constant(100, 1000);
+    var first = audio.PlayMusic(theme, 0.5);
+    Assert.True(audio.PlayMusic(theme, 0.5).Equals(first));
+    audio.Update(0.6);
+    if (audio.VoiceOf(first) is Voice v)
+    {
+        Assert.Equal(1.0, v.Volume);
+        Assert.True(v.Looping);
+        Assert.True(v.Group == SoundGroup.Music);
+    }
+    var second = audio.PlayMusic(_Constant(100, 2000), 0.5);
+    Assert.False(second.Equals(first));
+    Assert.True(audio.Music().Equals(second));
+    Assert.Equal(2, audio.VoiceCount());
+    audio.Update(0.6);
+    Assert.False(audio.IsPlaying(first));
+    Assert.True(audio.IsPlaying(second));
+    audio.StopMusic(0.0);
+    Assert.Equal(0, audio.VoiceCount());
+}
+
+test "too many voices drop the oldest effect, not the music"
+{
+    var audio = Mixer.Silent(1000);
+    audio.SetMaxVoices(3);
+    var music = audio.PlayMusic(_Constant(100, 1000), 0.0);
+    var a = audio.Play(_Constant(100, 1000));
+    var b = audio.Play(_Constant(100, 1000));
+    var c = audio.Play(_Constant(100, 1000));
+    Assert.Equal(3, audio.VoiceCount());
+    Assert.True(audio.IsPlaying(music));
+    Assert.False(audio.IsPlaying(a));
+    Assert.True(audio.IsPlaying(b));
+    Assert.True(audio.IsPlaying(c));
+}
+
+test "a paused mixer and a zero mixer do nothing"
+{
+    var audio = Mixer.Silent(1000);
+    var voice = audio.Play(_Constant(100, 1000));
+    audio.SetPaused(true);
+    audio.Update(1.0);
+    Assert.True(audio.IsPlaying(voice));
+    Assert.Equal(0, (int)audio.Mix(1)[0]);
+    audio.SetPaused(false);
+    audio.Update(1.0);
+    Assert.False(audio.IsPlaying(voice));
+    var none = new Mixer();
+    Assert.True(none.Play(_Constant(10, 1)).IsNone());
+    none.Update(0.1);
+    Assert.Equal(0, none.Mix(5).Length);
+}
+
+test "a synth makes sounds as long as its envelope"
+{
+    var coin = Synth.Coin();
+    var sound = coin.Render();
+    Assert.Equal((int)Math.Ceiling(coin.Duration() * 44100.0), sound.Frames());
+    int loudest = 0;
+    foreach (var s in sound.Samples)
+        loudest = Math.Max(loudest, Math.Abs((int)s));
+    Assert.True(loudest > 5000);
+    // the same seed, the same noise
+    var a = Synth.Explosion().Render();
+    var b = Synth.Explosion().Render();
+    for (var i = 0; i < a.Samples.Length; i += 997)
+        Assert.Equal((int)a.Samples[i], (int)b.Samples[i]);
+}
+
+test "notes have their frequencies and melodies their beats"
+{
+    Assert.Equal(440.0, _Hz("A4"));
+    Assert.True(Math.Abs(_Hz("C4") - 261.6256) < 0.001);
+    Assert.True(Math.Abs(_Hz("F#3") - 184.9972) < 0.001);
+    Assert.True(Math.Abs(_Hz("Bb5") - 932.3275) < 0.001);
+    Assert.True(Synth.NoteFrequency("H4") is error);
+    Assert.True(Synth.NoteFrequency("C") is error);
+    var synth = Synth.Create(Wave.Triangle, 0.0, 0.1);
+    synth.SampleRate = 1000;
+    if (synth.Melody("C4 E4:2 | -:0.5 G4:0.5", 0.25) is Sound melody)
+        Assert.Equal(1000, melody.Frames());   // 4 beats of a quarter second
+    else
+        Assert.Fail("the melody is made");
+    if (synth.Melody("C4 X9", 0.25) is error e)
+        Assert.True(e.Message.Contains("word 2"));
+    else
+        Assert.Fail("X9 is no note");
+}

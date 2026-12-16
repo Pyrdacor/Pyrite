@@ -24,6 +24,7 @@ struct LevelScreen : IScreen<Screen>
     Handle<Node> Turret;
     Handle<Node> Flame;
     Handle<Node> Trail;
+    Handle<Voice> Engine;
     Vector2 Velocity;
     List<DroppedBox> Boxes;
     SpriteSheet ExplosionSheet;
@@ -105,8 +106,12 @@ struct LevelScreen : IScreen<Screen>
         var actions = Art.Controls.Read(frame.Input);
         double dt = frame.DeltaTime;
         DeltaTime = dt;
+        frame.Audio.PlayMusic(Art.Sounds.Theme, 1.0);
+        CommonKeys(actions, frame.Audio);
         if (actions.JustPressed(Action.Back))
         {
+            frame.Audio.Stop(Engine, 0.1);
+            PlayInterface(frame.Audio, Art.Sounds.Select);
             frame.SwitchTo(TitleScreen.Create(Art));
             return;
         }
@@ -116,7 +121,8 @@ struct LevelScreen : IScreen<Screen>
         Scene.Rotate(Planet, 1.2 * dt);
         Scene.Rotate(MoonOrbit, -2.5 * dt);
 
-        _Fly(actions, dt);
+        bool thrust = _Fly(actions, dt);
+        _EngineSound(frame.Audio, thrust);
         Scene.Rotate(Turret, actions.Axis(Action.TurretLeft, Action.TurretRight) * Turn * dt);
 
         _Zoom(actions, dt);
@@ -129,8 +135,9 @@ struct LevelScreen : IScreen<Screen>
         {
             var mouse = Vector2.Create((double)frame.Mouse.X, (double)frame.Mouse.Y);
             _DropBox(Scene.Camera.ScreenToWorld(mouse, frame.Width, frame.Height));
+            frame.Audio.Play(Voice.Of(Art.Sounds.Drop).Panned(_PanOf(mouse.X, frame.Width)).Pitched(0.9 + 0.2 * Random.NextDouble()));
         }
-        _AgeBoxes(dt);
+        _AgeBoxes(dt, frame.Audio, frame.Width, frame.Height);
         Scene.Update(dt);   // the tweens, and the animations: the flame and the explosions
     }
 
@@ -149,7 +156,7 @@ struct LevelScreen : IScreen<Screen>
         renderer.Canvas.Text(font, 4, Height - 10, $"{KeyName(keys, Action.ZoomIn)}/{KeyName(keys, Action.ZoomOut)}/WHEEL: ZOOM  {KeyName(keys, Action.Camera)}: {camera}", gray);
     }
 
-    void _Fly(const ref Actions<Action> actions, double dt)
+    bool _Fly(const ref Actions<Action> actions, double dt)
     {
         Scene.Rotate(Ship, actions.Axis(Action.Left, Action.Right) * Turn * dt);
         double heading = Scene.Rotation(Ship);
@@ -163,6 +170,23 @@ struct LevelScreen : IScreen<Screen>
         Scene.Move(Ship, Velocity.Scale(dt));
         Scene.SetVisible(Flame, thrust);
         Scene.SetEmitting(Trail, thrust);
+        return thrust;
+    }
+
+    void _EngineSound(Mixer audio, bool thrust)
+    {
+        // the engine loops all the time, silent while it is off; it fades in and out with the thrust, and it runs
+        // higher the faster the ship flies
+        if (!audio.IsPlaying(Engine))
+            Engine = audio.Play(Voice.Of(Art.Sounds.Thrust).Looped().At(0.0));
+        audio.FadeTo(Engine, thrust ? 0.7 : 0.0, 0.12);
+        audio.SetPitch(Engine, 0.8 + Math.Min(Velocity.Length() / 250.0, 0.6));
+    }
+
+    // where a point on the screen is between the speakers: -1 at the left edge, 1 at the right one
+    static double _PanOf(double screenX, int width)
+    {
+        return Math.Clamp(screenX / (double)width * 2.0 - 1.0, -1.0, 1.0);
     }
 
     void _Zoom(const ref Actions<Action> actions, double dt)
@@ -183,7 +207,7 @@ struct LevelScreen : IScreen<Screen>
         Boxes.Add(DroppedBox { Node = node, Fuse = Timer.After(BoxLife) });
     }
 
-    void _AgeBoxes(double dt)
+    void _AgeBoxes(double dt, Mixer audio, int width, int height)
     {
         for (var i = Boxes.Count() - 1; i >= 0; i -= 1)
         {
@@ -202,6 +226,13 @@ struct LevelScreen : IScreen<Screen>
                 sparks.Drag = 2.5;
                 sparks.RemoveWhenDone = true;
                 Scene.Burst(Scene.Add(Node.Particles("sparks", sparks).At(at.X, at.Y).OnLayer(3)), 40);
+                // heard where it is on the screen, quieter far off, each a little different
+                var screen = Scene.Camera.WorldToScreen(at, width, height);
+                double distance = screen.Subtract(Vector2.Create((double)width / 2.0, (double)height / 2.0)).Length();
+                audio.Play(Voice.Of(Art.Sounds.Explosion)
+                    .At(Math.Clamp(1.2 - distance / 300.0, 0.2, 1.0))
+                    .Panned(_PanOf(screen.X, width))
+                    .Pitched(0.85 + 0.3 * Random.NextDouble()));
                 Scene.Remove(box.Node);
                 Boxes.RemoveAt(i);
                 continue;

@@ -49,6 +49,8 @@ struct Frame<T>
     int Width;
     /// The height of the picture in pixels.
     int Height;
+    /// The sound: plays effects and music (see [Mixer]).
+    Mixer Audio;
 
     Optional<T> _next;
     bool _quit;
@@ -91,19 +93,23 @@ struct AppSettings
     int Scale;
     /// The frames a second.
     int FrameRate;
+    /// Whether the game opens the sound output (otherwise `frame.Audio` is a silent [Mixer]).
+    bool Audio;
 
-    /// A window titled `title` with a picture of `width` x `height`, opened 3 times as large, 60 frames a second.
+    /// A window titled `title` with a picture of `width` x `height`, opened 3 times as large, 60 frames a second,
+    /// with sound.
     static AppSettings Create(string title, int width, int height)
     {
-        return AppSettings { Title = title, Width = width, Height = height, Scale = 3, FrameRate = 60 };
+        return AppSettings { Title = title, Width = width, Height = height, Scale = 3, FrameRate = 60, Audio = true };
     }
 }
 
 /// Runs a game in a window.
 struct App
 {
-    /// Opens the window and calls `Update` and `Draw` of the current screen once a frame, until the window is closed
-    /// or a screen calls [Frame.Quit]. `screen` is the first screen; it is replaced in place when a screen switches,
+    /// Opens the window and the sound output and calls `Update` and `Draw` of the current screen once a frame, until
+    /// the window is closed or a screen calls [Frame.Quit]. After each `Update` it keeps the sound output filled
+    /// ([Mixer.Update]). `screen` is the first screen; it is replaced in place when a screen switches,
     /// so it holds the last screen after the run.
     /// An error when the window cannot be opened.
     static Error<void> Run<T>(AppSettings settings, ref T screen) where T : IScreen<T>
@@ -114,6 +120,7 @@ struct App
         window.SetFrameRate(settings.FrameRate);
 
         var renderer = Renderer2D.Create(settings.Width, settings.Height);
+        var audio = settings.Audio ? Mixer.Open() : Mixer.Silent(44100);
         double time = 0.0;
         int64 number = 0;
         while (window.Update())
@@ -128,8 +135,10 @@ struct App
                 Number = number,
                 Width = settings.Width,
                 Height = settings.Height,
+                Audio = audio,
             };
             screen.Update(ref frame);
+            audio.Update(frame.DeltaTime);
             if (frame.QuitRequested())
                 break;
             screen.Draw(ref renderer);
@@ -139,6 +148,7 @@ struct App
             time += frame.DeltaTime;
             number += 1;
         }
+        audio.Close();
         window.Close();
         return;
     }

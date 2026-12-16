@@ -1,0 +1,357 @@
+namespace Pyrite;
+
+/// The waveforms of a [Synth].
+enum Wave : int32
+{
+    /// Hard and hollow, the sound of old game consoles ([Synth.Duty] makes it thinner).
+    Square,
+    /// Soft, like a flute.
+    Triangle,
+    /// Bright and buzzing.
+    Sawtooth,
+    /// Pure and round.
+    Sine,
+    /// Hiss and rumble: random values, held for a time that the frequency sets (high: hiss, low: rumble).
+    Noise,
+}
+
+/// Makes sounds from a waveform, a frequency that can slide, jump and wobble, and a volume envelope: the beeps,
+/// jumps, coins and explosions of a game, without sound files. The presets ([Synth.Coin], [Synth.Jump], ...) are
+/// starting points; change their fields and [Synth.Render] the sound once (when the game loads, not in every frame).
+///
+/// ```
+/// var jump = Synth.Jump().Render();
+/// var coin = Synth.Coin();
+/// coin.Frequency = 1200.0;
+/// audio.Play(coin.Render());
+/// ```
+///
+/// [Synth.Melody] plays notes one after the other with the same settings: music.
+struct Synth
+{
+    /// The waveform.
+    Wave Wave;
+    /// The frequency at the start, in Hz (440: the note A4).
+    double Frequency;
+    /// The factor the frequency has changed by at the end: 1 stays, 2 rises an octave, 0.5 falls an octave.
+    double Slide;
+    /// The seconds the volume rises from silence at the start.
+    double Attack;
+    /// The seconds it stays at full volume after that.
+    double Hold;
+    /// The seconds it falls to silence at the end.
+    double Release;
+    /// How loud, 0 to 1.
+    double Volume;
+    /// The square wave's share of a period that it is high: 0.5 even, smaller is thinner.
+    double Duty;
+    /// How far the frequency wobbles, as a share of it (0.03: 3 % up and down; 0: not at all).
+    double VibratoDepth;
+    /// How many times a second it wobbles.
+    double VibratoSpeed;
+    /// The seconds after which the frequency jumps by [Synth.JumpFactor] (0: never): the second note of a coin.
+    double JumpTime;
+    /// The factor of that jump (1.5: a fifth up).
+    double JumpFactor;
+    /// The frames a second of the sound it makes.
+    int SampleRate;
+    /// The seed of the noise: the same seed, the same sound.
+    int64 Seed;
+
+    /// A tone of `wave` at `frequency` Hz that lasts `seconds`, with a short attack and release.
+    static Synth Create(Wave wave, double frequency, double seconds)
+    {
+        double release = Math.Min(0.05, seconds / 2.0);
+        double attack = Math.Min(0.005, seconds / 4.0);
+        return Synth
+        {
+            Wave = wave,
+            Frequency = frequency,
+            Slide = 1.0,
+            Attack = attack,
+            Hold = Math.Max(0.0, seconds - attack - release),
+            Release = release,
+            Volume = 0.5,
+            Duty = 0.5,
+            JumpFactor = 1.0,
+            SampleRate = 44100,
+            Seed = 1,
+        };
+    }
+
+    /// A short beep, for menus.
+    static Synth Blip()
+    {
+        var s = Create(Wave.Square, 880.0, 0.06);
+        s.Volume = 0.3;
+        return s;
+    }
+
+    /// A coin: two quick notes, the second a fourth higher.
+    static Synth Coin()
+    {
+        var s = Create(Wave.Square, 990.0, 0.25);
+        s.Hold = 0.06;
+        s.Release = 0.18;
+        s.JumpTime = 0.06;
+        s.JumpFactor = 4.0 / 3.0;
+        s.Duty = 0.4;
+        s.Volume = 0.3;
+        return s;
+    }
+
+    /// A jump: a tone that rises.
+    static Synth Jump()
+    {
+        var s = Create(Wave.Square, 300.0, 0.2);
+        s.Slide = 2.2;
+        s.Duty = 0.3;
+        s.Volume = 0.3;
+        return s;
+    }
+
+    /// A laser shot: a bright tone that falls fast.
+    static Synth Laser()
+    {
+        var s = Create(Wave.Sawtooth, 1400.0, 0.18);
+        s.Slide = 0.2;
+        s.Volume = 0.3;
+        return s;
+    }
+
+    /// An explosion: rumbling noise that falls and fades slowly.
+    static Synth Explosion()
+    {
+        var s = Create(Wave.Noise, 1200.0, 0.9);
+        s.Attack = 0.0;
+        s.Hold = 0.05;
+        s.Release = 0.85;
+        s.Slide = 0.15;
+        s.Volume = 0.6;
+        return s;
+    }
+
+    /// A hit or a thud: a short burst of noise.
+    static Synth Hit()
+    {
+        var s = Create(Wave.Noise, 900.0, 0.12);
+        s.Attack = 0.0;
+        s.Hold = 0.0;
+        s.Release = 0.12;
+        s.Slide = 0.4;
+        s.Volume = 0.45;
+        return s;
+    }
+
+    /// A power-up: a rising tone that wobbles.
+    static Synth PowerUp()
+    {
+        var s = Create(Wave.Triangle, 400.0, 0.5);
+        s.Slide = 3.0;
+        s.VibratoDepth = 0.06;
+        s.VibratoSpeed = 14.0;
+        s.Volume = 0.45;
+        return s;
+    }
+
+    /// The seconds the sound lasts: attack, hold and release.
+    double Duration()
+    {
+        return Attack + Hold + Release;
+    }
+
+    /// Makes the sound (mono).
+    Sound Render()
+    {
+        int frames = (int)Math.Ceiling(Duration() * (double)SampleRate);
+        var samples = new double[frames];
+        _RenderInto(samples, 0, Frequency);
+        return _ToSound(samples);
+    }
+
+    /// The same settings at another frequency: one note of a melody.
+    Sound Note(double frequency)
+    {
+        var s = this;
+        s.Frequency = frequency;
+        return s.Render();
+    }
+
+    /// Plays notes one after the other with these settings (the frequency comes from the notes, and the hold from
+    /// their lengths). `notes` are words separated by spaces: a note `C4`, `F#3` or `Bb5` (`C4` is middle C, `A4`
+    /// 440 Hz), a rest `-`, each with an optional length in beats after a colon (`C4:2`, `-:0.5`; 1 without);
+    /// `|` between bars is ignored. A beat lasts `beatSeconds`. The sound is exactly as long as the beats; the
+    /// release of the last note goes on at its start, so that the melody loops without a seam.
+    ///
+    /// ```
+    /// var lead = try Synth.Create(Wave.Square, 0.0, 0.2).Melody("E5 G5 A5:2 | - G5 E5:2", 0.25);
+    /// ```
+    ///
+    /// An error names the word that is no note.
+    Error<Sound> Melody(string notes, double beatSeconds)
+    {
+        var words = List<string>.Create();
+        foreach (var word in notes.Split(' '))
+        {
+            var w = word.Trim().ToString();
+            if (w.Length > 0 && w != "|")
+                words.Add(w);
+        }
+        var frequencies = List<double>.Create();
+        var beats = List<double>.Create();
+        double total = 0.0;
+        for (var i = 0; i < words.Count(); i += 1)
+        {
+            var word = words[i];
+            string name = word;
+            double length = 1.0;
+            int colon = word.IndexOf(':');
+            if (colon >= 0)
+            {
+                name = word[0..colon].ToString();
+                if (word[colon + 1..word.Length].ToString().ParseDouble() is double parsed && parsed > 0.0)
+                    length = parsed;
+                else
+                    return error($"the length of '{word}' (word {i + 1}) is no positive number");
+            }
+            double frequency = 0.0;
+            if (name != "-")
+            {
+                var f = NoteFrequency(name);
+                if (f is double hz)
+                    frequency = hz;
+                else
+                    return error($"'{word}' (word {i + 1}) is no note: a letter A-G, maybe # or b, and an octave (C4)");
+            }
+            frequencies.Add(frequency);
+            beats.Add(length);
+            total += length;
+        }
+        int frames = (int)Math.Round(total * beatSeconds * (double)SampleRate);
+        var samples = new double[frames];
+        double start = 0.0;
+        for (var i = 0; i < frequencies.Count(); i += 1)
+        {
+            double seconds = beats[i] * beatSeconds;
+            if (frequencies[i] > 0.0)
+            {
+                var note = this;
+                note.Hold = Math.Max(0.0, seconds - Attack - Release);
+                note._RenderInto(samples, (int)Math.Round(start * (double)SampleRate), frequencies[i]);
+            }
+            start += seconds;
+        }
+        return _ToSound(samples);
+    }
+
+    /// The frequency of the note `name` (`A4` is 440 Hz, `C4` middle C, `F#3`, `Bb5`).
+    /// An error when it is no note.
+    static Error<double> NoteFrequency(string name)
+    {
+        if (name.Length < 2)
+            return error($"'{name}' is no note");
+        int semitone = 0;
+        switch (Char.ToUpper(name[0]))
+        {
+        case 'C': semitone = 0; break;
+        case 'D': semitone = 2; break;
+        case 'E': semitone = 4; break;
+        case 'F': semitone = 5; break;
+        case 'G': semitone = 7; break;
+        case 'A': semitone = 9; break;
+        case 'B': semitone = 11; break;
+        default: return error($"'{name}' is no note");
+        }
+        int at = 1;
+        if (name[at] == '#')
+        {
+            semitone += 1;
+            at += 1;
+        }
+        else if (name[at] == 'b')
+        {
+            semitone -= 1;
+            at += 1;
+        }
+        if (at >= name.Length || name[at..name.Length].ToString().ParseInt() is not int octave || octave < 0 || octave > 9)
+            return error($"'{name}' has no octave from 0 to 9");
+        int key = (octave + 1) * 12 + semitone;   // MIDI: A4 = 69
+        return 440.0 * Math.Pow(2.0, (double)(key - 69) / 12.0);
+    }
+
+    // ---- internals ----
+
+    // adds the sound at `frequency` into `samples` from `offset` on; what goes past the end wraps around to the start
+    void _RenderInto(double[] samples, int offset, double frequency)
+    {
+        if (samples.Length == 0)
+            return;
+        double rate = (double)SampleRate;
+        double duration = Duration();
+        int frames = (int)Math.Ceiling(duration * rate);
+        var random = Random.Create(Seed);
+        double phase = 0.0;
+        double noise = random.NextDouble() * 2.0 - 1.0;
+        double noisePhase = 0.0;
+        for (var i = 0; i < frames; i += 1)
+        {
+            double t = (double)i / rate;
+            double f = frequency;
+            if (Slide > 0.0 && Slide != 1.0 && duration > 0.0)
+                f *= Math.Pow(Slide, t / duration);
+            if (JumpTime > 0.0 && t >= JumpTime)
+                f *= JumpFactor;
+            if (VibratoDepth != 0.0)
+                f *= 1.0 + VibratoDepth * Math.Sin(2.0 * Math.PI * VibratoSpeed * t);
+            phase += f / rate;
+            phase -= Math.Floor(phase);
+            double value = 0.0;
+            switch (Wave)
+            {
+            case Wave.Square:
+                value = phase < Duty ? 1.0 : -1.0;
+                break;
+            case Wave.Triangle:
+                value = phase < 0.5 ? 4.0 * phase - 1.0 : 3.0 - 4.0 * phase;
+                break;
+            case Wave.Sawtooth:
+                value = 2.0 * phase - 1.0;
+                break;
+            case Wave.Sine:
+                value = Math.Sin(2.0 * Math.PI * phase);
+                break;
+            case Wave.Noise:
+                // a new random value 16 times a period
+                noisePhase += f * 16.0 / rate;
+                if (noisePhase >= 1.0)
+                {
+                    noisePhase -= Math.Floor(noisePhase);
+                    noise = random.NextDouble() * 2.0 - 1.0;
+                }
+                value = noise;
+                break;
+            }
+            samples[(offset + i) % samples.Length] += value * _Envelope(t) * Volume * 32767.0;
+        }
+    }
+
+    double _Envelope(double t)
+    {
+        if (t < Attack)
+            return t / Attack;
+        if (t < Attack + Hold)
+            return 1.0;
+        if (Release <= 0.0)
+            return 0.0;
+        double fall = Math.Min(1.0, (t - Attack - Hold) / Release);
+        return (1.0 - fall) * (1.0 - fall);
+    }
+
+    Sound _ToSound(double[] samples)
+    {
+        var result = new int16[samples.Length];
+        for (var i = 0; i < samples.Length; i += 1)
+            result[i] = Sound.ToSample(samples[i]);
+        return Sound.Create(result, 1, SampleRate);
+    }
+}

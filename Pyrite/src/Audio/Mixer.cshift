@@ -1,0 +1,666 @@
+namespace Pyrite;
+
+using System.Audio;
+
+/// The groups of sounds; each has its own volume ([Mixer.SetGroupVolume]), so that a game can turn its music down
+/// without its effects.
+enum SoundGroup : int32
+{
+    /// The sounds of the game: steps, shots, explosions.
+    Effects,
+    /// The music ([Mixer.PlayMusic]).
+    Music,
+    /// The sounds of menus and buttons.
+    Interface,
+}
+
+/// A sound as it plays in a [Mixer]: how loud, where between the speakers, how fast. Made with [Voice.Of] and
+/// started by [Mixer.Play]; the methods return changed copies, so they chain:
+///
+/// ```
+/// audio.Play(Voice.Of(art.Shot).At(0.6).Panned(-0.5).Pitched(1.1));
+/// var hum = audio.Play(Voice.Of(art.Engine).Looped());
+/// ```
+struct Voice
+{
+    /// The sound it plays.
+    Sound Sound;
+    /// The group whose volume applies to it.
+    SoundGroup Group;
+    /// How loud: 1 as the sound is, 0 silent (more than 1 is louder).
+    double Volume;
+    /// Where between the speakers: -1 left, 0 the middle, 1 right.
+    double Pan;
+    /// How fast it plays: 1 as it is, 2 twice as fast (an octave higher), 0.5 half as fast.
+    double Pitch;
+    /// Whether it starts again at its end (until it is stopped).
+    bool Looping;
+    /// Whether it waits where it is ([Mixer.SetPaused]).
+    bool Paused;
+    /// The frame of the sound it is at, with a fraction (the pitch and the sample rate make steps between frames).
+    double Position;
+
+    /// @internal the volume a fade goes to
+    double FadeTarget;
+    /// @internal the change of the volume per frame of the mixer while it fades (0: no fade)
+    double FadeStep;
+    /// @internal whether it stops when the fade is over
+    bool StopWhenFaded;
+    /// @internal when it started, to drop the oldest voice when there are too many
+    int64 Started;
+
+    /// `sound` as an effect, as loud as it is, in the middle, once.
+    static Voice Of(Sound sound)
+    {
+        return Voice { Sound = sound, Group = SoundGroup.Effects, Volume = 1.0, Pitch = 1.0 };
+    }
+
+    /// A copy with the volume `volume`.
+    Voice At(double volume)
+    {
+        var copy = this;
+        copy.Volume = volume;
+        return copy;
+    }
+
+    /// A copy at `pan` between the speakers (-1 left, 1 right).
+    Voice Panned(double pan)
+    {
+        var copy = this;
+        copy.Pan = Math.Clamp(pan, -1.0, 1.0);
+        return copy;
+    }
+
+    /// A copy that plays `pitch` times as fast.
+    Voice Pitched(double pitch)
+    {
+        var copy = this;
+        copy.Pitch = pitch;
+        return copy;
+    }
+
+    /// A copy that starts again at its end, until it is stopped.
+    Voice Looped()
+    {
+        var copy = this;
+        copy.Looping = true;
+        return copy;
+    }
+
+    /// A copy in the group `group`.
+    Voice In(SoundGroup group)
+    {
+        var copy = this;
+        copy.Group = group;
+        return copy;
+    }
+
+    /// A copy that starts `seconds` into the sound.
+    Voice From(double seconds)
+    {
+        var copy = this;
+        copy.Position = Math.Max(0.0, seconds * (double)Sound.SampleRate);
+        return copy;
+    }
+}
+
+// the state that the copies of a mixer share
+struct _MixerState
+{
+    AudioOutput Output;
+    bool HasOutput;
+    string Problem;
+    int SampleRate;
+    double Volume;
+    bool Muted;
+    bool Paused;
+    double[] GroupVolumes;
+    SlotMap<Voice> Voices;
+    Handle<Voice> Music;
+    int MaxVoices;
+    int Lead;           // the frames the output is kept ahead
+    int MaxLead;
+    bool Wrote;
+    int Underruns;
+    double Owed;        // frames a mixer without output still has to advance
+    int64 Started;
+    double[] Buffer;
+}
+
+/// Plays sounds on the sound output of the computer: many at once ([Voice]s), each with its volume, panning and
+/// pitch, in groups with their own volumes, and one piece of music that fades over to the next.
+///
+/// [App.Run] opens one and gives it to the screens as `frame.Audio`; it keeps the output filled once a frame. A
+/// computer without sound (no device) gets a silent mixer: everything works, nothing is heard ([Mixer.Problem] says
+/// why).
+///
+/// ```
+/// void Update(ref Frame<Screens> frame)
+/// {
+///     frame.Audio.PlayMusic(Art.Theme, 1.0);   // starts once, then it is playing already
+///     if (actions.JustPressed(Action.Jump))
+///         frame.Audio.Play(Art.Jump);
+/// }
+/// ```
+///
+/// Like a `List`, a mixer shares its state with its copies. Playing returns a [Handle] to the voice, to change or
+/// stop it later; a voice that has ended is gone, and its handle is stale ([Mixer.IsPlaying] is false).
+struct Mixer
+{
+    _MixerState[] _state;
+
+    /// Opens the sound output at 44100 frames a second, stereo, or makes a silent mixer if there is none.
+    static Mixer Open()
+    {
+        return Open(44100);
+    }
+
+    /// Opens the sound output at `sampleRate` frames a second (44100 or 48000), stereo, or makes a silent mixer if
+    /// there is none.
+    static Mixer Open(int sampleRate)
+    {
+        var mixer = Silent(sampleRate);
+        var opened = AudioOutput.Open(sampleRate, 2, 250);
+        if (opened is AudioOutput output)
+        {
+            mixer._state[0].Output = output;
+            mixer._state[0].HasOutput = true;
+            mixer._state[0].Problem = "";
+        }
+        else if (opened is error e)
+            mixer._state[0].Problem = e.Message;
+        return mixer;
+    }
+
+    /// A mixer without an output, at `sampleRate` frames a second: for tests, or to keep a game quiet. It plays its
+    /// voices in [Mixer.Update] all the same (they end, fade and loop in time), and [Mixer.Mix] makes their samples.
+    static Mixer Silent(int sampleRate)
+    {
+        var groups = new double[Enum<SoundGroup>.Count];
+        for (var i = 0; i < groups.Length; i += 1)
+            groups[i] = 1.0;
+        var mixer = Mixer { _state = new _MixerState[1] };
+        mixer._state[0] = _MixerState
+        {
+            Problem = "no sound output was opened",
+            SampleRate = sampleRate,
+            Volume = 1.0,
+            GroupVolumes = groups,
+            Voices = SlotMap<Voice>.Create(),
+            MaxVoices = 32,
+            Lead = sampleRate * 6 / 100,
+            MaxLead = sampleRate / 5,
+            Buffer = new double[0],
+        };
+        return mixer;
+    }
+
+    /// Whether nothing is heard because there is no sound output (the voices play all the same).
+    bool IsSilent()
+    {
+        return _state == null || !_state[0].HasOutput;
+    }
+
+    /// Why the mixer is silent (empty when it has an output).
+    string Problem()
+    {
+        if (_state == null)
+            return "the mixer was not made (Mixer.Open)";
+        return _state[0].Problem;
+    }
+
+    /// The frames a second it mixes.
+    int SampleRate()
+    {
+        if (_state == null)
+            return 0;
+        return _state[0].SampleRate;
+    }
+
+    /// How often the output ran empty because the game did not come back in time (it then keeps more ahead).
+    int Underruns()
+    {
+        if (_state == null)
+            return 0;
+        return _state[0].Underruns;
+    }
+
+    /// The most voices that play at once (32): when another one starts, the oldest effect stops.
+    int MaxVoices()
+    {
+        if (_state == null)
+            return 0;
+        return _state[0].MaxVoices;
+    }
+
+    /// Sets the most voices that play at once (at least 1).
+    void SetMaxVoices(int count)
+    {
+        if (_state != null)
+            _state[0].MaxVoices = Math.Max(1, count);
+    }
+
+    // ---- playing ----
+
+    /// Plays `sound` once as an effect.
+    Handle<Voice> Play(Sound sound)
+    {
+        return Play(Voice.Of(sound));
+    }
+
+    /// Plays `sound` once as an effect, `volume` loud, at `pan` between the speakers (-1 left, 1 right).
+    Handle<Voice> Play(Sound sound, double volume, double pan)
+    {
+        return Play(Voice.Of(sound).At(volume).Panned(pan));
+    }
+
+    /// Plays `voice`; returns its handle (a "no voice" handle when its sound is empty or the mixer was not made).
+    Handle<Voice> Play(Voice voice)
+    {
+        if (_state == null || voice.Sound.IsEmpty())
+            return new();
+        while (_state[0].Voices.Count() >= _state[0].MaxVoices)
+        {
+            if (!_DropOldest())
+                break;
+        }
+        _state[0].Started += 1;
+        voice.Started = _state[0].Started;
+        voice.FadeStep = 0.0;
+        voice.StopWhenFaded = false;
+        return _state[0].Voices.Add(voice);
+    }
+
+    /// Whether the voice is still there (playing or paused): false once it has ended or was stopped.
+    bool IsPlaying(Handle<Voice> voice)
+    {
+        return _state != null && _state[0].Voices.Contains(voice);
+    }
+
+    /// The voice as it is now, or `null` when it has ended.
+    Optional<Voice> VoiceOf(Handle<Voice> voice)
+    {
+        if (_state == null)
+            return null;
+        return _state[0].Voices.TryGet(voice);
+    }
+
+    /// The number of voices that are there.
+    int VoiceCount()
+    {
+        if (_state == null)
+            return 0;
+        return _state[0].Voices.Count();
+    }
+
+    /// Stops the voice at once.
+    void Stop(Handle<Voice> voice)
+    {
+        if (_state != null)
+            _state[0].Voices.Remove(voice);
+    }
+
+    /// Fades the voice out over `seconds`, then stops it.
+    void Stop(Handle<Voice> voice, double seconds)
+    {
+        if (seconds <= 0.0)
+        {
+            Stop(voice);
+            return;
+        }
+        if (VoiceOf(voice) is Voice v)
+        {
+            _Fade(ref v, 0.0, seconds);
+            v.StopWhenFaded = true;
+            _state[0].Voices.Set(voice, v);
+        }
+    }
+
+    /// Stops every voice, the music too.
+    void StopAll()
+    {
+        if (_state != null)
+            _state[0].Voices.Clear();
+    }
+
+    /// Stops every voice of `group`.
+    void StopAll(SoundGroup group)
+    {
+        if (_state == null)
+            return;
+        foreach (var handle in _state[0].Voices.Handles())
+        {
+            if (_state[0].Voices[handle].Group == group)
+                _state[0].Voices.Remove(handle);
+        }
+    }
+
+    /// Sets the volume of the voice (and ends a fade of it).
+    void SetVolume(Handle<Voice> voice, double volume)
+    {
+        if (VoiceOf(voice) is Voice v)
+        {
+            v.Volume = volume;
+            v.FadeStep = 0.0;
+            v.StopWhenFaded = false;
+            _state[0].Voices.Set(voice, v);
+        }
+    }
+
+    /// Changes the volume of the voice to `volume` over `seconds`.
+    void FadeTo(Handle<Voice> voice, double volume, double seconds)
+    {
+        if (VoiceOf(voice) is Voice v)
+        {
+            _Fade(ref v, volume, seconds);
+            v.StopWhenFaded = false;
+            _state[0].Voices.Set(voice, v);
+        }
+    }
+
+    /// Sets where the voice is between the speakers (-1 left, 1 right).
+    void SetPan(Handle<Voice> voice, double pan)
+    {
+        if (VoiceOf(voice) is Voice v)
+        {
+            v.Pan = Math.Clamp(pan, -1.0, 1.0);
+            _state[0].Voices.Set(voice, v);
+        }
+    }
+
+    /// Sets how fast the voice plays (1 as it is).
+    void SetPitch(Handle<Voice> voice, double pitch)
+    {
+        if (VoiceOf(voice) is Voice v)
+        {
+            v.Pitch = pitch;
+            _state[0].Voices.Set(voice, v);
+        }
+    }
+
+    /// Pauses the voice (`true`) or lets it go on (`false`).
+    void SetPaused(Handle<Voice> voice, bool paused)
+    {
+        if (VoiceOf(voice) is Voice v)
+        {
+            v.Paused = paused;
+            _state[0].Voices.Set(voice, v);
+        }
+    }
+
+    // ---- music ----
+
+    /// Plays `music` over and over in the group [SoundGroup.Music]: it fades in over `fadeSeconds` while the music
+    /// before fades out. Playing the music that already plays changes nothing, so a screen can ask for its music in
+    /// every frame. Returns the voice of the music.
+    Handle<Voice> PlayMusic(Sound music, double fadeSeconds)
+    {
+        if (_state == null)
+            return new();
+        var current = _state[0].Music;
+        if (VoiceOf(current) is Voice playing && playing.Sound.Id == music.Id && !playing.StopWhenFaded)
+            return current;
+        Stop(current, fadeSeconds);
+        var voice = Voice.Of(music).Looped().In(SoundGroup.Music);
+        if (fadeSeconds > 0.0)
+            voice.Volume = 0.0;
+        var handle = Play(voice);
+        if (fadeSeconds > 0.0)
+            FadeTo(handle, 1.0, fadeSeconds);
+        _state[0].Music = handle;
+        return handle;
+    }
+
+    /// Fades the music out over `fadeSeconds` (0: stops it at once).
+    void StopMusic(double fadeSeconds)
+    {
+        if (_state == null)
+            return;
+        Stop(_state[0].Music, fadeSeconds);
+        _state[0].Music = new();
+    }
+
+    /// The voice of the music ([Mixer.PlayMusic]); a stale handle when none plays.
+    Handle<Voice> Music()
+    {
+        if (_state == null)
+            return new();
+        return _state[0].Music;
+    }
+
+    // ---- volumes ----
+
+    /// The volume of everything (1 at first).
+    double Volume()
+    {
+        if (_state == null)
+            return 0.0;
+        return _state[0].Volume;
+    }
+
+    /// Sets the volume of everything (0 to 1).
+    void SetVolume(double volume)
+    {
+        if (_state != null)
+            _state[0].Volume = Math.Max(0.0, volume);
+    }
+
+    /// The volume of `group` (1 at first).
+    double GroupVolume(SoundGroup group)
+    {
+        if (_state == null)
+            return 0.0;
+        return _state[0].GroupVolumes[(int)group];
+    }
+
+    /// Sets the volume of `group` (0 to 1).
+    void SetGroupVolume(SoundGroup group, double volume)
+    {
+        if (_state != null)
+            _state[0].GroupVolumes[(int)group] = Math.Max(0.0, volume);
+    }
+
+    /// Whether everything is muted: the voices go on, nothing is heard.
+    bool IsMuted()
+    {
+        return _state != null && _state[0].Muted;
+    }
+
+    /// Mutes everything (`true`) or lets it be heard again.
+    void SetMuted(bool muted)
+    {
+        if (_state != null)
+            _state[0].Muted = muted;
+    }
+
+    /// Whether every voice waits ([Mixer.SetPaused]).
+    bool IsPaused()
+    {
+        return _state != null && _state[0].Paused;
+    }
+
+    /// Pauses every voice (`true`; a pause menu, for example) or lets them go on.
+    void SetPaused(bool paused)
+    {
+        if (_state != null)
+            _state[0].Paused = paused;
+    }
+
+    // ---- output ----
+
+    /// Keeps the output filled a little ahead; [App.Run] calls it once a frame. A silent mixer advances its voices by
+    /// `seconds` instead.
+    void Update(double seconds)
+    {
+        if (_state == null)
+            return;
+        if (!_state[0].HasOutput)
+        {
+            _state[0].Owed += seconds * (double)_state[0].SampleRate;
+            int owed = (int)_state[0].Owed;
+            _state[0].Owed -= (double)owed;
+            _Advance(owed, false);
+            return;
+        }
+        int queued = _state[0].Output.Queued();
+        if (_state[0].Wrote && queued == 0)
+        {
+            // the output ran empty: keep more ahead from now on
+            _state[0].Underruns += 1;
+            _state[0].Lead = Math.Min(_state[0].Lead + _state[0].SampleRate / 100, _state[0].MaxLead);
+        }
+        int frames = Math.Min(_state[0].Lead - queued, _state[0].Output.Writable());
+        if (frames <= 0)
+            return;
+        var samples = Mix(frames);
+        _state[0].Output.Write(samples);
+        _state[0].Wrote = true;
+    }
+
+    /// Mixes the next `frames` frames of all voices and advances them: stereo samples, left and right side by side.
+    /// [Mixer.Update] does this for the output; a test or a program that writes the sound somewhere else calls it.
+    int16[] Mix(int frames)
+    {
+        if (_state == null || frames <= 0)
+            return new int16[0];
+        _Advance(frames, true);
+        var buffer = _state[0].Buffer;
+        double volume = _state[0].Muted ? 0.0 : _state[0].Volume;
+        var samples = new int16[frames * 2];
+        for (var i = 0; i < samples.Length; i += 1)
+            samples[i] = Sound.ToSample(buffer[i] * volume);
+        return samples;
+    }
+
+    /// Stops the output (the voices stop too); [App.Run] calls it at the end.
+    void Close()
+    {
+        if (_state == null)
+            return;
+        _state[0].Voices.Clear();
+        if (_state[0].HasOutput)
+        {
+            _state[0].Output.Close();
+            _state[0].HasOutput = false;
+            _state[0].Problem = "the mixer was closed";
+        }
+    }
+
+    // ---- internals ----
+
+    static void _Fade(ref Voice voice, double volume, double seconds)
+    {
+        voice.FadeTarget = volume;
+        if (seconds <= 0.0 || voice.Volume == volume)
+        {
+            voice.Volume = volume;
+            voice.FadeStep = 0.0;
+            return;
+        }
+        // the step is per frame of the mixer, which the voice does not know: it is per frame of the sound here and
+        // _Advance scales it
+        voice.FadeStep = (volume - voice.Volume) / (seconds * (double)voice.Sound.SampleRate);
+    }
+
+    bool _DropOldest()
+    {
+        var oldest = new Handle<Voice>();
+        int64 started = 0;
+        foreach (var handle in _state[0].Voices.Handles())
+        {
+            var v = _state[0].Voices[handle];
+            if (handle.Equals(_state[0].Music))
+                continue;
+            if (oldest.IsNone() || v.Started < started)
+            {
+                oldest = handle;
+                started = v.Started;
+            }
+        }
+        if (oldest.IsNone())
+            return false;
+        _state[0].Voices.Remove(oldest);
+        return true;
+    }
+
+    // advances every voice by `frames` frames of the mixer; with `render`, adds them up into the buffer
+    void _Advance(int frames, bool render)
+    {
+        if (render)
+        {
+            if (_state[0].Buffer.Length < frames * 2)
+                _state[0].Buffer = new double[frames * 2];
+            var clear = _state[0].Buffer;
+            for (var i = 0; i < frames * 2; i += 1)
+                clear[i] = 0.0;
+        }
+        if (_state[0].Paused || frames <= 0)
+            return;
+        var buffer = _state[0].Buffer;
+        double rate = (double)_state[0].SampleRate;
+        foreach (var handle in _state[0].Voices.Handles())
+        {
+            var v = _state[0].Voices[handle];
+            if (v.Paused)
+                continue;
+            int length = v.Sound.Frames();
+            if (length == 0)
+            {
+                _state[0].Voices.Remove(handle);
+                continue;
+            }
+            double group = _state[0].GroupVolumes[(int)v.Group];
+            double rateFactor = (double)v.Sound.SampleRate / rate;
+            double step = rateFactor * Math.Max(v.Pitch, 0.001);
+            double fadeStep = v.FadeStep * rateFactor;
+            double leftPan = Math.Min(1.0, 1.0 - v.Pan);
+            double rightPan = Math.Min(1.0, 1.0 + v.Pan);
+            bool ended = false;
+            for (var i = 0; i < frames; i += 1)
+            {
+                if (v.Position >= (double)length)
+                {
+                    if (!v.Looping)
+                    {
+                        ended = true;
+                        break;
+                    }
+                    v.Position -= (double)length * Math.Floor(v.Position / (double)length);
+                }
+                if (render)
+                {
+                    int at = (int)v.Position;
+                    double t = v.Position - (double)at;
+                    int next = at + 1;
+                    if (next >= length)
+                        next = v.Looping ? 0 : at;
+                    double gain = v.Volume * group;
+                    double left = (double)v.Sound.At(at, 0) * (1.0 - t) + (double)v.Sound.At(next, 0) * t;
+                    double right = (double)v.Sound.At(at, 1) * (1.0 - t) + (double)v.Sound.At(next, 1) * t;
+                    buffer[i * 2] += left * gain * leftPan;
+                    buffer[i * 2 + 1] += right * gain * rightPan;
+                }
+                v.Position += step;
+                if (fadeStep != 0.0)
+                {
+                    v.Volume += fadeStep;
+                    if ((fadeStep > 0.0 && v.Volume >= v.FadeTarget) || (fadeStep < 0.0 && v.Volume <= v.FadeTarget))
+                    {
+                        v.Volume = v.FadeTarget;
+                        v.FadeStep = 0.0;
+                        fadeStep = 0.0;
+                        if (v.StopWhenFaded)
+                        {
+                            ended = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (ended)
+                _state[0].Voices.Remove(handle);
+            else
+                _state[0].Voices.Set(handle, v);
+        }
+    }
+}

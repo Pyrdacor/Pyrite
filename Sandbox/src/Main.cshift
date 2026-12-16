@@ -1,8 +1,9 @@
 // Sandbox: a playground for Pyrite. A title screen, a level with a small solar system, a ship with a turret and a
 // camera that follows it (the scene graph, transformations of nodes and their children), and a platform level (a tile
-// map and collisions, an animated player, a font from an image). Its pictures and the platform level are files in
-// assets/, built into the program. It also shows how a game switches between its screens, and input actions: the
-// screens ask for actions (Controls.cshift), and assets/controls.txt sets their keys.
+// map and collisions, an animated player, a font from an image). Its pictures, sound effects and the platform level are
+// files in assets/, built into the program; its music is made from notes (Sounds.cshift). It also shows how a game
+// switches between its screens, and input actions: the screens ask for actions (Controls.cshift), and
+// assets/controls.txt sets their keys.
 //
 // The default keys:
 //
@@ -18,6 +19,7 @@
 //   platforms: arrows / AD   run
 //           Space / Up / W  jump (hold it for a higher jump)
 //           Esc             back to the title
+//   everywhere: M           the sound on and off
 
 const int Width = 320;
 const int Height = 180;

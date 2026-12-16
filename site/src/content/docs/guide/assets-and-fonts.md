@@ -2,7 +2,7 @@
 title: Assets and fonts
 description: Loading images, sheets, text and fonts from a folder or from the executable; image fonts.
 sidebar:
-  order: 9
+  order: 10
 ---
 
 ## Files by name
@@ -38,6 +38,7 @@ exists. While you develop, change a picture and start the game again: no rebuild
 | `LoadSheet(name, w, h)` | a `SpriteSheet` with frames of `w` x `h` |
 | `LoadImageFont(name, w, h, characters, proportional)` | an [`ImageFont`](#image-fonts) |
 | `LoadFont(name, w, h)` | a bitmap `Font` of the standard library, from text |
+| `LoadSound(name)` | a [`Sound`](../sound/) from a WAV file; loaded once, like images |
 
 All of them return `Error<T>`; the message names the file that is missing or broken. Load everything once in `Main`
 and pass it to the screens (see [Screens](../screens/#several-screens)).

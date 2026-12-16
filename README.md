@@ -3,7 +3,7 @@
 A game framework for [CShift](https://github.com/Robert-Schneckenhaus/CShift). It builds on CShift's standard
 library (window, input, canvas, images) and adds scenes with a scene graph, 2D transformations that children inherit
 from their parents, a camera, tile maps with collisions, assets from files (or embedded in the program), image fonts,
-input actions that the player can rebind, tweens and timers, particles, and a game loop.
+input actions that the player can rebind, tweens and timers, particles, sound and music, and a game loop.
 
 **Documentation:** [pyrdacor.github.io/Pyrite](https://pyrdacor.github.io/Pyrite/) — a guide and the API reference.
 
@@ -151,6 +151,16 @@ Error<int> Main()
   var sparks = ParticleEmitter.Sparks(Color.Yellow());
   sparks.RemoveWhenDone = true;
   scene.Burst(scene.Add(Node.Particles("sparks", sparks).At(x, y)), 30);
+  ```
+- **Sound**: a `Sound` holds samples (from a WAV file, `assets.LoadSound`, or made by a `Synth` with presets such as
+  `Coin`, `Jump` and `Explosion`, and melodies from notes). The `Mixer` in `frame.Audio` plays many voices at once with
+  volume, panning and pitch, in groups (effects, music, interface); `PlayMusic` loops music and fades over to the next
+  piece. Without a sound device the mixer is silent and everything still works.
+
+  ```csharp
+  frame.Audio.PlayMusic(Art.Theme, 1.0);   // once; asking again changes nothing
+  frame.Audio.Play(Voice.Of(Art.Jump).Pitched(1.1));
+  var theme = try Synth.Create(Wave.Triangle, 0.0, 0.2).Melody("A4 C5 E5 A5:2 | G5 E5:3", 0.25);
   ```
 - **Renderer2D**: draws a scene into the picture of the game: sorted by layer, then in the order of the graph.
   Sprites and rectangles can be turned and scaled freely. `renderer.Canvas` draws directly (a HUD).
