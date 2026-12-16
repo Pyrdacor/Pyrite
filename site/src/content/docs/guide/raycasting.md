@@ -82,12 +82,14 @@ At 320 x 180 a frame takes about a millisecond.
 
 ```cshift
 var tree = Billboard.Create(art.Things, 0, Vector2.Create(4.5, 2.5), 0.0, 1.0, 1.5);   // frame 0, 1 x 1.5 cells
-var gem = Billboard.Create(art.Crystal, frame, position, floor + hover, 0.22, 0.33);
+var gem = Billboard.Animated(art.Crystal, turning, time, position, floor + hover, 0.22, 0.33);
 ```
 
 A billboard stands with the middle of its foot at `Position` and the height `Z`. Transparent pixels show what is
-behind; half-transparent ones blend. `WithFrame` switches the frame (an animation), `Mirrored` flips it, and
-`Hidden` leaves it out. Pass all billboards to `Render` each frame; it sorts them itself.
+behind; half-transparent ones blend. `Billboard.Animated` takes the frame that a
+[`SpriteAnimation`](../../reference/scene/spriteanimation/) shows at a time (see
+[below](#animated-textures-and-billboards)). `WithFrame` switches the frame, `Mirrored` flips it, and `Hidden` leaves it
+out. Pass all billboards to `Render` each frame; it sorts them itself.
 
 ## Moving and looking
 
@@ -132,7 +134,7 @@ if (actions.JustPressed(Action.Use) && ahead >= 0 && map.ToggleDoor(ahead))
 Vector2[] bodies = [position];
 foreach (var e in map.Update(dt, bodies, 0.2))   // what changed by itself
 {
-    if (e.State == DoorState.Closing)
+    if (e.Kind == MapEventKind.DoorClosing)
         audio.Play(Art.Door);
 }
 ```
@@ -142,13 +144,77 @@ foreach (var e in map.Update(dt, bodies, 0.2))   // what changed by itself
 | `OpenDoor`, `CloseDoor`, `ToggleDoor` | start the movement; false when nothing starts (locked, already there) |
 | `SetLocked(door, locked)` | a locked door does not open |
 | `DoorAt(x, y)`, `FindDoor(from, direction, reach, z)` | the door in a cell, the door ahead |
-| `Update(seconds, bodies, radius)` | moves the doors and returns the `DoorEvent`s of the changes it made |
+| `Update(seconds, bodies, radius)` | moves the doors and lifts and returns the `MapEvent`s of the changes it made |
 | `Doors[i].State`, `Doors[i].Openness(map)` | `Closed`, `Opening`, `Open`, `Closing`; 0 to 1 |
 
 A door that comes down onto one of the `bodies` goes back up. One that should close by itself waits while someone
 stands under it. Changes that the game starts itself (`ToggleDoor`) are not reported again by `Update`. Copies of a
-map share their doors; `map.Copy()` makes one with its own cells and doors. That is how a level starts again with
-every door shut.
+map share their doors; `map.Copy()` makes one with its own cells, doors and lifts. That is how a level starts again
+with every door shut.
+
+A [`MapEvent`](../../reference/raycasting/mapevent/) has a `Kind` (`DoorOpening`, `DoorOpen`, `DoorClosing`,
+`DoorClosed`, `LiftRising`, `LiftTop`, `LiftLowering`, `LiftBottom`) and the `Index` of the door or lift.
+`IsDoor()` tells which list the index belongs to, and `IsStart()` whether something started to move.
+
+## Lifts
+
+A [`Lift`](../../reference/raycasting/lift/) is the opposite of a door: a cell whose *floor* moves between a low and a
+high height. What stands on it rides along without a special case, because the game already puts the feet on
+`FloorUnder` each frame.
+
+```cshift
+// in the cell (19, 14): from 0 up to 0.9 at 0.8 units a second, back down after 3 seconds at the top
+int lift = map.AddLift(19, 14, 0.0, 0.9, 0.8, 3.0);
+```
+
+A lift starts at the bottom. `ToggleLift` sends it to its other end, also while it moves. With a waiting time of 0
+it stays at the top until it is sent again. The player calls it from where they stand:
+
+```cshift
+int lift = map.LiftUnder(position, 0.0);   // the lift under the middle of the player
+if (lift < 0)
+    lift = map.FindLift(position, forward, 1.2, feet + 0.35);   // or the one ahead, at the top or the bottom
+if (actions.JustPressed(Action.Use) && lift >= 0 && map.ToggleLift(lift))
+    audio.Play(Art.Lift);
+```
+
+`Update` moves the lifts with the doors and reports `LiftTop`, `LiftLowering` (when it goes down by itself) and
+`LiftBottom`. `SetLiftLocked` keeps a lift from being sent; it finishes its way first. `Lifts[i].Height(map)` is 0
+at the bottom and 1 at the top.
+
+Two things are up to the game:
+- **Riding down.** The floor drops a little each frame, so feet that only fall under gravity would hop down. Keep
+  the feet on the floor when they are just above it and not jumping:
+  `standing = feet <= floor + 0.001 || (riseSpeed == 0.0 && feet - floor < 0.06)`.
+- **Room above.** A lift rises without looking at what stands on it. Give its cell a ceiling high enough for
+  everyone on it at the top, and put lifts indoors or below the walls around them: a closed wall is only as high as
+  the cell it is seen from.
+
+## Animated textures and billboards
+
+Textures can change over time, like water that ripples and flows, lava, or a screen. The map keeps its own clock
+(`map.Time`), which `Update` advances:
+
+```cshift
+// texture 5 shows the textures 5, 10, 11 and 12 in turn, 5 a second
+map.AnimateTexture(5, SpriteAnimation.Looping("ripple", [5, 10, 11, 12], 5.0));
+// and moves 0.05 texture widths east and 0.08 heights south a second
+map.ScrollTexture(5, 0.05, 0.08);
+```
+
+The frames of a texture animation are other textures of the map, so every cell, side and door that uses texture 5
+changes together. The renderer asks `map.TextureNow(5)` for the frame of the moment. Scrolling moves floors and
+ceilings east and south, and walls along and down; it can go with an animation or alone, as for a waterfall.
+Both survive `map.Copy()`.
+
+Billboards show animations through `Billboard.Animated(sheet, animation, time, ...)`, which takes
+`animation.FrameAt(time)`. The time is the game's: pass a different start for each thing, so that lanterns do not
+flicker together:
+
+```cshift
+var flicker = SpriteAnimation.Looping("flicker", [2, 3, 2, 2, 4, 2], 9.0);
+billboards.Add(Billboard.Animated(art.Things, flicker, time + phase, position, floor, 0.6, 0.9));
+```
 
 ## Good to know
 

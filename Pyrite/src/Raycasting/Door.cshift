@@ -55,11 +55,46 @@ struct Door
     }
 }
 
-/// That a [Door] changed its state in [GridMap.Update]: for the sound of a door that starts to move or shuts.
-struct DoorEvent
+/// What changed on a [GridMap] in [GridMap.Update]: for the sounds of doors and lifts.
+enum MapEventKind : int32
 {
-    /// The index of the door in [GridMap.Doors].
-    int Door;
-    /// Its new state.
-    DoorState State;
+    /// A door started to rise.
+    DoorOpening,
+    /// A door is fully open.
+    DoorOpen,
+    /// A door started to come down.
+    DoorClosing,
+    /// A door shut.
+    DoorClosed,
+    /// A lift started to rise.
+    LiftRising,
+    /// A lift arrived at the top.
+    LiftTop,
+    /// A lift started to go down.
+    LiftLowering,
+    /// A lift arrived at the bottom.
+    LiftBottom,
+}
+
+/// That a door or a lift changed its state in [GridMap.Update].
+struct MapEvent
+{
+    /// What happened.
+    MapEventKind Kind;
+    /// The index of the door in [GridMap.Doors] or of the lift in [GridMap.Lifts].
+    int Index;
+
+    /// Whether it is about a door (else a lift).
+    bool IsDoor()
+    {
+        return Kind == MapEventKind.DoorOpening || Kind == MapEventKind.DoorOpen || Kind == MapEventKind.DoorClosing
+            || Kind == MapEventKind.DoorClosed;
+    }
+
+    /// Whether something started to move (a door or a lift).
+    bool IsStart()
+    {
+        return Kind == MapEventKind.DoorOpening || Kind == MapEventKind.DoorClosing || Kind == MapEventKind.LiftRising
+            || Kind == MapEventKind.LiftLowering;
+    }
 }

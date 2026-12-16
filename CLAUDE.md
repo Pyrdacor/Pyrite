@@ -63,8 +63,12 @@ generated from the `///` comments (`cshiftc doc` rejects `@error` with free text
   (ceiling <= floor) is a wall; under the sky (`CeilingTexture` -1) `Ceiling` is how high the neighbors' walls reach.
   Doors are cells whose ceiling moves between floor and the top of the opening (`GridMap.AddDoor`/`Update`); the
   door panel (`GridCell.HasDoor/DoorTexture/DoorTop`) is drawn only between the ceiling and `DoorTop`, stretched over
-  the opening, so it slides into the lintel; the wall around keeps `WallTexture`. `Update` reports only changes it
-  makes itself (the game plays the sound for its own `ToggleDoor`). The renderer narrows the open rows of each column (floor spans set the bottom, ceiling spans and lintels the top;
+  the opening, so it slides into the lintel; the wall around keeps `WallTexture`. Lifts are cells whose floor moves
+  (`AddLift`); riders need no special case (feet on `FloorUnder`; the Sandbox keeps feet less than 0.06 above the
+  floor on it, so riding down does not hop). `Update` returns `MapEvent`s (doors and lifts) only for changes it makes
+  itself (the game plays the sound for its own `ToggleDoor`/`ToggleLift`). Texture animations (`AnimateTexture`, whose
+  frames are other texture indices; `ScrollTexture`) run on `GridMap.Time`; the renderer resolves them once a frame.
+  The renderer narrows the open rows of each column (floor spans set the bottom, ceiling spans and lintels the top;
   open-sky ceilings do not, so tall things show above low walls) and keeps a depth per pixel for billboards. The fog
   takes the cell's light. Pillars that should rise above the walls are raised floors (`Open(1.8, 2.0, ...)`), not
   walls. The Sandbox's courtyard is `assets/courtyard.txt` + a legend in `CourtyardScreen.MakeMap`, built in
@@ -74,5 +78,4 @@ generated from the `///` comments (`cshiftc doc` rejects `@error` with free text
 
 ## Plans
 
-- 3D next steps: lifts (floors that move like doors), directional billboards (8 angles), a 2D scene as HUD over the
-  3D view.
+- 3D next steps: directional billboards (8 angles), a 2D scene as HUD over the 3D view.

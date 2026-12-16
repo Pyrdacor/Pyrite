@@ -137,6 +137,12 @@ struct GridMap
     GridCell Outside;
     /// The doors ([GridMap.AddDoor]).
     List<Door> Doors;
+    /// The lifts ([GridMap.AddLift]).
+    List<Lift> Lifts;
+    /// The textures that change over time ([GridMap.AnimateTexture], [GridMap.ScrollTexture]).
+    List<TextureAnimation> Animations;
+    /// The seconds that [GridMap.Update] has let pass: the clock of the animated textures.
+    double Time;
 
     /// A map of `width` x `height` cells that are all `fill`.
     static GridMap Create(int width, int height, GridCell fill)
@@ -155,10 +161,13 @@ struct GridMap
             FogDistance = 0.0,
             Outside = GridCell.Wall(0),
             Doors = List<Door>.Create(),
+            Lifts = List<Lift>.Create(),
+            Animations = List<TextureAnimation>.Create(),
         };
     }
 
-    /// A copy with cells and doors of its own (the textures and the sky are shared: they do not change).
+    /// A copy with cells, doors, lifts and animations of its own (the textures and the sky are shared: they do not
+    /// change).
     GridMap Copy()
     {
         var copy = this;
@@ -166,7 +175,68 @@ struct GridMap
         copy.Doors = List<Door>.Create();
         foreach (var door in Doors)
             copy.Doors.Add(door);
+        copy.Lifts = List<Lift>.Create();
+        foreach (var lift in Lifts)
+            copy.Lifts.Add(lift);
+        copy.Animations = List<TextureAnimation>.Create();
+        foreach (var animation in Animations)
+            copy.Animations.Add(animation);
         return copy;
+    }
+
+    // ---- animated textures ----
+
+    /// Makes the texture `texture` show the textures of `animation` in turn (its frames are indices of
+    /// [GridMap.Textures], usually `texture` itself first): water that ripples, a flickering screen.
+    void AnimateTexture(int texture, SpriteAnimation animation)
+    {
+        var a = _Animation(texture);
+        a.Frames = animation;
+        _SetAnimation(a);
+    }
+
+    /// Makes the texture `texture` move by `u` texture widths and `v` texture heights a second: water that flows, a
+    /// waterfall (on walls `v` runs down), clouds on a ceiling. Works together with [GridMap.AnimateTexture].
+    void ScrollTexture(int texture, double u, double v)
+    {
+        var a = _Animation(texture);
+        a.ScrollU = u;
+        a.ScrollV = v;
+        _SetAnimation(a);
+    }
+
+    /// The texture that `texture` shows now (itself, when it is not animated).
+    int TextureNow(int texture)
+    {
+        foreach (var a in Animations)
+        {
+            if (a.Texture == texture && a.Frames.Frames != null && a.Frames.Frames.Length > 0)
+                return a.Frames.FrameAt(Time);
+        }
+        return texture;
+    }
+
+    TextureAnimation _Animation(int texture)
+    {
+        foreach (var a in Animations)
+        {
+            if (a.Texture == texture)
+                return a;
+        }
+        return TextureAnimation { Texture = texture };
+    }
+
+    void _SetAnimation(TextureAnimation animation)
+    {
+        for (var i = 0; i < Animations.Count(); i += 1)
+        {
+            if (Animations[i].Texture == animation.Texture)
+            {
+                Animations[i] = animation;
+                return;
+            }
+        }
+        Animations.Add(animation);
     }
 
     /// A map from rows of text: each character is a cell of `legend`. Rows may differ in length; the map is as wide as
@@ -414,14 +484,233 @@ struct GridMap
     /// anything that blocks the ray at the height `z`: the door the player stands before and looks at. -1 for none.
     int FindDoor(Vector2 from, Vector2 direction, double maxDistance, double z)
     {
+        return _FindAhead(from, direction, maxDistance, z, false);
+    }
+
+    // ---- lifts ----
+
+    /// Makes the cell (`x`, `y`) a lift whose floor moves between `low` and `high` at `speed` units a second; it
+    /// starts at the bottom. After `wait` seconds at the top it goes down by itself (0: it stays until it is sent).
+    /// The cell's ceiling must leave room above the top for whatever rides on it. Returns its index in
+    /// [GridMap.Lifts].
+    int AddLift(int x, int y, double low, double high, double speed, double wait)
+    {
+        var lift = Lift
+        {
+            X = x,
+            Y = y,
+            Low = low,
+            High = high,
+            Speed = Math.Max(speed, 0.001),
+            Wait = wait,
+            State = LiftState.Bottom,
+        };
+        Lifts.Add(lift);
+        _SetLiftHeight(lift, low);
+        return Lifts.Count() - 1;
+    }
+
+    /// The index of the lift in the cell (`x`, `y`), or -1.
+    int LiftAt(int x, int y)
+    {
+        for (var i = 0; i < Lifts.Count(); i += 1)
+        {
+            if (Lifts[i].X == x && Lifts[i].Y == y)
+                return i;
+        }
+        return -1;
+    }
+
+    /// Sends the lift `index` to its other end: up from the bottom, down from the top, back while it moves. False
+    /// when it is locked.
+    bool ToggleLift(int index)
+    {
+        var lift = Lifts[index];
+        if (lift.Locked)
+            return false;
+        lift.State = lift.State == LiftState.Bottom || lift.State == LiftState.Lowering ? LiftState.Rising : LiftState.Lowering;
+        Lifts[index] = lift;
+        return true;
+    }
+
+    /// Locks the lift `index` (`true`) or unlocks it. A locked lift finishes its way but cannot be sent.
+    void SetLiftLocked(int index, bool locked)
+    {
+        var lift = Lifts[index];
+        lift.Locked = locked;
+        Lifts[index] = lift;
+    }
+
+    /// The lift that a circle of `radius` at `position` stands on, or -1.
+    int LiftUnder(Vector2 position, double radius)
+    {
+        for (var i = 0; i < Lifts.Count(); i += 1)
+        {
+            if (_Overlaps(Lifts[i].X, Lifts[i].Y, position, radius))
+                return i;
+        }
+        return -1;
+    }
+
+    /// The first lift along a ray from `from` in the direction `direction`, within `maxDistance` cells, before
+    /// anything that blocks the ray at the height `z` (the lift the player looks at, to call it); the one the ray
+    /// starts on counts. -1 for none.
+    int FindLift(Vector2 from, Vector2 direction, double maxDistance, double z)
+    {
+        return _FindAhead(from, direction, maxDistance, z, true);
+    }
+
+    // ---- moving ----
+
+    /// Lets `seconds` pass: moves the doors and the lifts and advances the animated textures. Returns what changed.
+    MapEvent[] Update(double seconds)
+    {
+        return Update(seconds, new Vector2[0], 0.0);
+    }
+
+    /// Lets `seconds` pass: the doors rise, stay open and come down, the lifts move and wait, the animated textures
+    /// go on. A door that comes down onto one of `bodies` (circles of `radius`) opens again instead, and one that
+    /// should close by itself waits while a body is under it. Returns the changes that it made (not those that the
+    /// game started with [GridMap.OpenDoor] or [GridMap.ToggleLift]): for sounds.
+    MapEvent[] Update(double seconds, ReadOnlySlice<Vector2> bodies, double radius)
+    {
+        Time += seconds;
+        var events = List<MapEvent>.Create();
+        for (var i = 0; i < Doors.Count(); i += 1)
+        {
+            var door = Doors[i];
+            var before = door.State;
+            double height = Get(door.X, door.Y).Ceiling;
+            switch (door.State)
+            {
+            case DoorState.Opening:
+                height += door.Speed * seconds;
+                if (height >= door.OpenHeight)
+                {
+                    height = door.OpenHeight;
+                    door.State = DoorState.Open;
+                    door.Timer = door.StayOpen;
+                }
+                break;
+            case DoorState.Open:
+                if (door.StayOpen > 0.0)
+                {
+                    door.Timer -= seconds;
+                    if (door.Timer <= 0.0)
+                    {
+                        if (_Under(door.X, door.Y, bodies, radius))
+                            door.Timer = 0.5;   // try again a little later
+                        else
+                            door.State = DoorState.Closing;
+                    }
+                }
+                break;
+            case DoorState.Closing:
+                if (_Under(door.X, door.Y, bodies, radius))
+                {
+                    door.State = DoorState.Opening;
+                    break;
+                }
+                height -= door.Speed * seconds;
+                if (height <= door.ClosedHeight)
+                {
+                    height = door.ClosedHeight;
+                    door.State = DoorState.Closed;
+                }
+                break;
+            default:
+                break;
+            }
+            Doors[i] = door;
+            _SetDoorHeight(door, height);
+            if (door.State != before)
+                events.Add(MapEvent { Kind = _DoorKind(door.State), Index = i });
+        }
+        for (var i = 0; i < Lifts.Count(); i += 1)
+        {
+            var lift = Lifts[i];
+            var before = lift.State;
+            double height = Get(lift.X, lift.Y).Floor;
+            switch (lift.State)
+            {
+            case LiftState.Rising:
+                height += lift.Speed * seconds;
+                if (height >= lift.High)
+                {
+                    height = lift.High;
+                    lift.State = LiftState.Top;
+                    lift.Timer = lift.Wait;
+                }
+                break;
+            case LiftState.Top:
+                if (lift.Wait > 0.0)
+                {
+                    lift.Timer -= seconds;
+                    if (lift.Timer <= 0.0)
+                        lift.State = LiftState.Lowering;
+                }
+                break;
+            case LiftState.Lowering:
+                height -= lift.Speed * seconds;
+                if (height <= lift.Low)
+                {
+                    height = lift.Low;
+                    lift.State = LiftState.Bottom;
+                }
+                break;
+            default:
+                break;
+            }
+            Lifts[i] = lift;
+            _SetLiftHeight(lift, height);
+            if (lift.State != before)
+                events.Add(MapEvent { Kind = _LiftKind(lift.State), Index = i });
+        }
+        return events.ToArray();
+    }
+
+    static MapEventKind _DoorKind(DoorState state)
+    {
+        switch (state)
+        {
+        case DoorState.Opening: return MapEventKind.DoorOpening;
+        case DoorState.Open: return MapEventKind.DoorOpen;
+        case DoorState.Closing: return MapEventKind.DoorClosing;
+        default: return MapEventKind.DoorClosed;
+        }
+    }
+
+    static MapEventKind _LiftKind(LiftState state)
+    {
+        switch (state)
+        {
+        case LiftState.Rising: return MapEventKind.LiftRising;
+        case LiftState.Top: return MapEventKind.LiftTop;
+        case LiftState.Lowering: return MapEventKind.LiftLowering;
+        default: return MapEventKind.LiftBottom;
+        }
+    }
+
+    void _SetLiftHeight(Lift lift, double height)
+    {
+        if (!Contains(lift.X, lift.Y))
+            return;
+        var cell = Cells[lift.Y * Width + lift.X];
+        cell.Floor = height;
+        Cells[lift.Y * Width + lift.X] = cell;
+    }
+
+    // the first door (or lift) along the ray, before anything that blocks it at the height `z`
+    int _FindAhead(Vector2 from, Vector2 direction, double maxDistance, double z, bool lifts)
+    {
         double length = direction.Length();
-        if (length == 0.0 || Doors.Count() == 0)
+        if (length == 0.0)
             return -1;
         double dx = direction.X / length;
         double dy = direction.Y / length;
         int x = (int)Math.Floor(from.X);
         int y = (int)Math.Floor(from.Y);
-        int here = DoorAt(x, y);
+        int here = lifts ? LiftAt(x, y) : DoorAt(x, y);
         if (here >= 0)
             return here;
         double deltaX = dx == 0.0 ? 1e30 : Math.Abs(1.0 / dx);
@@ -447,79 +736,14 @@ struct GridMap
             }
             if (distance > maxDistance)
                 return -1;
-            int door = DoorAt(x, y);
-            if (door >= 0)
-                return door;
+            int found = lifts ? LiftAt(x, y) : DoorAt(x, y);
+            if (found >= 0)
+                return found;
             var cell = Get(x, y);
             if (cell.IsClosed() || z < cell.Floor || (!cell.IsOpen() && z > cell.Ceiling))
                 return -1;
         }
         return -1;
-    }
-
-    /// Moves the doors by `seconds`; returns what changed.
-    DoorEvent[] Update(double seconds)
-    {
-        return Update(seconds, new Vector2[0], 0.0);
-    }
-
-    /// Moves the doors by `seconds`: rising, staying open, coming down. A door that comes down onto one of `bodies`
-    /// (circles of `radius`) opens again instead, and one that should close by itself waits while a body is under it.
-    /// Returns the doors whose state changed, with their new state: for sounds.
-    DoorEvent[] Update(double seconds, ReadOnlySlice<Vector2> bodies, double radius)
-    {
-        var events = List<DoorEvent>.Create();
-        for (var i = 0; i < Doors.Count(); i += 1)
-        {
-            var door = Doors[i];
-            var before = door.State;
-            double height = Get(door.X, door.Y).Ceiling;
-            switch (door.State)
-            {
-            case DoorState.Opening:
-                height += door.Speed * seconds;
-                if (height >= door.OpenHeight)
-                {
-                    height = door.OpenHeight;
-                    door.State = DoorState.Open;
-                    door.Timer = door.StayOpen;
-                }
-                break;
-            case DoorState.Open:
-                if (door.StayOpen > 0.0)
-                {
-                    door.Timer -= seconds;
-                    if (door.Timer <= 0.0)
-                    {
-                        if (_Under(door, bodies, radius))
-                            door.Timer = 0.5;   // try again a little later
-                        else
-                            door.State = DoorState.Closing;
-                    }
-                }
-                break;
-            case DoorState.Closing:
-                if (_Under(door, bodies, radius))
-                {
-                    door.State = DoorState.Opening;
-                    break;
-                }
-                height -= door.Speed * seconds;
-                if (height <= door.ClosedHeight)
-                {
-                    height = door.ClosedHeight;
-                    door.State = DoorState.Closed;
-                }
-                break;
-            default:
-                break;
-            }
-            Doors[i] = door;
-            _SetDoorHeight(door, height);
-            if (door.State != before)
-                events.Add(DoorEvent { Door = i, State = door.State });
-        }
-        return events.ToArray();
     }
 
     void _SetDoorHeight(Door door, double height)
@@ -531,19 +755,24 @@ struct GridMap
         Cells[door.Y * Width + door.X] = cell;
     }
 
-    // whether a circle of `radius` at one of `bodies` overlaps the door's cell
-    static bool _Under(Door door, ReadOnlySlice<Vector2> bodies, double radius)
+    // whether a circle of `radius` at one of `bodies` overlaps the cell (`x`, `y`)
+    static bool _Under(int x, int y, ReadOnlySlice<Vector2> bodies, double radius)
     {
         foreach (var body in bodies)
         {
-            double nearestX = Math.Clamp(body.X, (double)door.X, (double)(door.X + 1));
-            double nearestY = Math.Clamp(body.Y, (double)door.Y, (double)(door.Y + 1));
-            double dx = body.X - nearestX;
-            double dy = body.Y - nearestY;
-            if (dx * dx + dy * dy < radius * radius)
+            if (_Overlaps(x, y, body, radius))
                 return true;
         }
         return false;
+    }
+
+    static bool _Overlaps(int x, int y, Vector2 center, double radius)
+    {
+        double nearestX = Math.Clamp(center.X, (double)x, (double)(x + 1));
+        double nearestY = Math.Clamp(center.Y, (double)y, (double)(y + 1));
+        double dx = center.X - nearestX;
+        double dy = center.Y - nearestY;
+        return (dx == 0.0 && dy == 0.0) || dx * dx + dy * dy < radius * radius;
     }
 
     /// Follows a ray from `from` in the direction `direction` at the height `z` for at most `maxDistance` cells, and

@@ -41,6 +41,15 @@ struct Billboard
         };
     }
 
+    /// The frame of `animation` that `sheet` shows `time` seconds after its start, at `position` with its foot at `z`,
+    /// `width` x `height` cells large: a flickering flame, a waving flag, a walking monster. Make it again each frame
+    /// with the time of the game.
+    static Billboard Animated(SpriteSheet sheet, SpriteAnimation animation, double time, Vector2 position, double z,
+                              double width, double height)
+    {
+        return Create(sheet, animation.FrameAt(time), position, z, width, height);
+    }
+
     /// A copy that shows the frame `frame` of `sheet` (an animation).
     Billboard WithFrame(SpriteSheet sheet, int frame)
     {
@@ -75,6 +84,9 @@ struct _RayFrame
     double FogScale;
     double SideShade;
     double MaxDistance;
+    int[] Frames;       // per texture: the texture it shows now (animated textures)
+    double[] ScrollU;   // per texture: how far it has moved, in texture widths
+    double[] ScrollV;
 }
 
 /// Draws a [GridMap] as the eye of a [Camera3D] sees it: walls, steps, floors, ceilings and the sky, faded into
@@ -153,6 +165,7 @@ struct Raycaster
             SideShade = SideShade,
             MaxDistance = MaxDistance,
         };
+        _Animate(ref f);
         var forward = camera.Forward();
         var plane = camera.Right().Scale(Math.Tan(camera.FieldOfView / 2.0));
         var skyRows = _SkyGradient(ref f);
@@ -169,6 +182,28 @@ struct Raycaster
     }
 
     // ---- internals ----
+
+    // the textures that the animated ones show now, and how far the scrolling ones have moved
+    static void _Animate(ref _RayFrame f)
+    {
+        int count = f.Map.Textures.Count();
+        f.Frames = new int[count];
+        f.ScrollU = new double[count];
+        f.ScrollV = new double[count];
+        for (var i = 0; i < count; i += 1)
+            f.Frames[i] = i;
+        foreach (var a in f.Map.Animations)
+        {
+            if (a.Texture < 0 || a.Texture >= count)
+                continue;
+            int frame = f.Map.TextureNow(a.Texture);
+            f.Frames[a.Texture] = frame >= 0 && frame < count ? frame : a.Texture;
+            double u = a.ScrollU * f.Map.Time;
+            double v = a.ScrollV * f.Map.Time;
+            f.ScrollU[a.Texture] = u - Math.Floor(u);
+            f.ScrollV[a.Texture] = v - Math.Floor(v);
+        }
+    }
 
     // the sky behind everything in the column; its pixels are farther than anything
     static void _Sky(ref _RayFrame f, uint32[] gradient, double fieldOfView)
@@ -312,11 +347,13 @@ struct Raycaster
             int end = near <= 0.0 ? f.Bottom : Math.Min(_Row(f.Horizon + k / near, f.Height), f.Bottom);
             if (cell.FloorTexture >= 0 && cell.FloorTexture < count)
             {
-                var texture = f.Map.Textures[cell.FloorTexture];
+                var texture = f.Map.Textures[f.Frames[cell.FloorTexture]];
+                double su = f.ScrollU[cell.FloorTexture];
+                double sv = f.ScrollV[cell.FloorTexture];
                 for (var y = start; y < end; y += 1)
                 {
                     double distance = k / ((double)y + 0.5 - f.Horizon);
-                    _Plane(ref f, texture, cell.Light, distance, y);
+                    _Plane(ref f, texture, su, sv, cell.Light, distance, y);
                 }
             }
             f.Bottom = Math.Min(f.Bottom, Math.Max(start, f.Top));
@@ -330,11 +367,13 @@ struct Raycaster
                 return;   // the sky is already there, and the rows above stay open: something tall may show there
             if (cell.CeilingTexture < count)
             {
-                var texture = f.Map.Textures[cell.CeilingTexture];
+                var texture = f.Map.Textures[f.Frames[cell.CeilingTexture]];
+                double su = f.ScrollU[cell.CeilingTexture];
+                double sv = f.ScrollV[cell.CeilingTexture];
                 for (var y = start; y < end; y += 1)
                 {
                     double distance = k / (f.Horizon - ((double)y + 0.5));
-                    _Plane(ref f, texture, cell.Light, distance, y);
+                    _Plane(ref f, texture, su, sv, cell.Light, distance, y);
                 }
             }
             f.Top = Math.Max(f.Top, Math.Min(end, f.Bottom));
@@ -342,10 +381,11 @@ struct Raycaster
     }
 
     // one pixel of a floor or a ceiling at `distance`
-    static void _Plane(ref _RayFrame f, const ref Image texture, double light, double distance, int y)
+    static void _Plane(ref _RayFrame f, const ref Image texture, double scrollU, double scrollV, double light,
+                       double distance, int y)
     {
-        double wx = f.PosX + f.RayX * distance;
-        double wy = f.PosY + f.RayY * distance;
+        double wx = f.PosX + f.RayX * distance - scrollU;
+        double wy = f.PosY + f.RayY * distance - scrollV;
         int tx = Math.Min((int)((wx - Math.Floor(wx)) * (double)texture.Width), texture.Width - 1);
         int ty = Math.Min((int)((wy - Math.Floor(wy)) * (double)texture.Height), texture.Height - 1);
         int i = y * f.Width + f.Column;
@@ -385,8 +425,11 @@ struct Raycaster
         int end = Math.Min(_Row(f.Horizon + (f.CamZ - low) * scale, f.Height), f.Bottom);
         if (start >= end)
             return;
-        var image = f.Map.Textures[texture];
-        int tx = Math.Min((int)(u * (double)image.Width), image.Width - 1);
+        var image = f.Map.Textures[f.Frames[texture]];
+        double su = u - f.ScrollU[texture];
+        su -= Math.Floor(su);
+        double scrollV = f.ScrollV[texture];
+        int tx = Math.Min((int)(su * (double)image.Width), image.Width - 1);
         int lightLevel = _LightOf(light);
         int fogLevel = _FogOf(ref f, distance);
         for (var y = start; y < end; y += 1)
@@ -394,7 +437,7 @@ struct Raycaster
             // the height of the wall at this row; a repeating texture is aligned to the world, so that bricks of
             // walls side by side meet
             double z = f.CamZ - ((double)y + 0.5 - f.Horizon) / scale;
-            double v = stretch > 0.0 ? Math.Clamp((top - z) / stretch, 0.0, 0.999999) : -z - Math.Floor(-z);
+            double v = stretch > 0.0 ? Math.Clamp((top - z) / stretch, 0.0, 0.999999) : -z - scrollV - Math.Floor(-z - scrollV);
             int ty = Math.Min((int)(v * (double)image.Height), image.Height - 1);
             int i = y * f.Width + f.Column;
             f.Pixels[i] = _Lit(image.Pixels[ty * image.Width + tx], lightLevel, fogLevel, ref f);

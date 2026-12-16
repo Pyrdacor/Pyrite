@@ -1,6 +1,6 @@
 ########################
 #T.......L.,.L......T..#
-#..wwwwww..,....ppppp..#
+#..wwwwww..,....fpppp..#
 #..wwywww..,..c.ppqpp..#
 #..sswwww..,....ppppp..#
 #..........,......3....#
@@ -8,10 +8,10 @@
 #...c...c..,..c...1..T.#
 #....P.....,.......o...#
 #BBBBBBBBBBdBBBBBBBBBBB#
-#B________B_BHHHHHHHHHB#
-#B________B_BHHHrrrHHHB#
-#B____x___d_dHHHrzrHHHB#
-#B________B_BHHHrrrHHHB#
-#B________B_BHHHHHHHHHB#
+#B________B_BHHHHHHHgkB#
+#B________B_BHHHrrrHggB#
+#B____x___d_dHHHrrrHggB#
+#B________B_BHHHrrrHggB#
+#B________B_BHHHHHHlggB#
 #BBBBBBBBBBBBBBBBBBBBBB#
 ########################

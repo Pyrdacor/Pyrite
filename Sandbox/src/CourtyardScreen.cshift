@@ -6,8 +6,22 @@ struct Gem
     bool Found;
 }
 
-/// The courtyard: a first-person 3D view (the raycaster) of a walled garden with a pool, a platform with steps,
-/// pillars, trees and lanterns, and a house with a low room and a tall hall. Six crystals lie about.
+/// Something that stands in the courtyard: a tree, a bush, a lantern that flickers, a flag that waves.
+struct Prop
+{
+    Vector2 Position;
+    double Floor;
+    double Width;
+    double Height;
+    /// Its frames of `Art.Things`; one frame for a thing that does not move.
+    SpriteAnimation Animation;
+    /// Where in its animation it starts, so that lanterns do not flicker together.
+    double Phase;
+}
+
+/// The courtyard: a first-person 3D view (the raycaster) of a walled garden with a pool of rippling water, a
+/// platform with steps and a flag, pillars, trees and flickering lanterns, and a house with a low room and a tall
+/// hall, whose gallery a lift goes up to. Six crystals lie about.
 struct CourtyardScreen : IScreen<Screen>
 {
     const double Radius = 0.2;        // the player's body, in cells
@@ -18,7 +32,7 @@ struct CourtyardScreen : IScreen<Screen>
     const double TurnSpeed = 2.4;     // radians a second
     const double Gravity = 9.0;
     const double LeapSpeed = 2.9;
-    const double Reach = 1.2;         // how far away a door can be opened
+    const double Reach = 1.2;         // how far away a door can be opened or a lift called
     const int HallCrystals = 5;       // the hall opens when this many are found
 
     Art Art;
@@ -35,10 +49,11 @@ struct CourtyardScreen : IScreen<Screen>
     double DeltaTime;
     List<Gem> Gems;
     int Found;
-    List<Billboard> Things;
+    List<Prop> Props;
     List<Vector2> Obstacles;
     uint32[] MapColors;
     int DoorAhead;
+    int LiftAhead;
     int HallDoor;
     string Message;
     double MessageTime;
@@ -48,8 +63,8 @@ struct CourtyardScreen : IScreen<Screen>
     /// An error names a character of the rows that the legend does not know.
     static Error<GridMap> MakeMap(string[] rows, SpriteSheet textures, Image sky)
     {
-        // the textures: 0 stone, 1 brick, 2 grass, 3 planks, 4 ceiling, 5 water, 6 tiles, 7 mossy stone;
-        // the walls around the open ground are 1.3 high
+        // the textures: 0 stone, 1 brick, 2 grass, 3 planks, 4 ceiling, 5 water, 6 tiles, 7 mossy stone, 8 door,
+        // 9 lift plate, 10-12 the water later; the walls around the open ground are 1.3 high
         var grass = GridCell.Open(0.0, 1.3, 2, 0);
         var water = GridCell.Open(-0.5, 1.3, 5, 7);
         var platform = GridCell.Open(0.6, 1.3, 6, 7);
@@ -67,6 +82,7 @@ struct CourtyardScreen : IScreen<Screen>
         legend.Set('s', GridCell.Open(-0.25, 1.3, 6, 7));
         legend.Set('p', platform);
         legend.Set('q', platform);
+        legend.Set('f', platform);
         legend.Set('1', GridCell.Open(0.15, 1.3, 6, 7));
         legend.Set('2', GridCell.Open(0.3, 1.3, 6, 7));
         legend.Set('3', GridCell.Open(0.45, 1.3, 6, 7));
@@ -76,7 +92,11 @@ struct CourtyardScreen : IScreen<Screen>
         legend.Set('d', GridCell.Room(0.0, 0.8, 3, 4, 1).Lit(0.8));   // a doorway, lower than the rooms
         legend.Set('H', hall);
         legend.Set('r', dais);
-        legend.Set('z', dais);
+        // a gallery along the east side of the hall, as high as a lift goes ('l'); its edge is mossy stone
+        var gallery = GridCell.Room(0.9, 1.8, 3, 4, 7).Lit(0.6);
+        legend.Set('g', gallery);
+        legend.Set('k', gallery);
+        legend.Set('l', GridCell.Room(0.0, 1.8, 9, 4, 9).Lit(0.6));
         var map = try GridMap.FromRows(rows, legend);
         map.AddTextures(textures);
         map.Sky = sky;
@@ -93,6 +113,18 @@ struct CourtyardScreen : IScreen<Screen>
             }
         }
         map.SetLocked(map.DoorAt(12, 12), true);
+        // the lift goes up to the gallery in a second and comes down again after 3 seconds at the top
+        for (var y = 0; y < rows.Length; y += 1)
+        {
+            for (var x = 0; x < rows[y].Length; x += 1)
+            {
+                if (rows[y][x] == 'l')
+                    map.AddLift(x, y, 0.0, 0.9, 0.8, 3.0);
+            }
+        }
+        // the water ripples (its picture and three later ones in turn) and flows slowly to the south-east
+        map.AnimateTexture(5, SpriteAnimation.Looping("ripple", [5, 10, 11, 12], 5.0));
+        map.ScrollTexture(5, 0.05, 0.08);
         return map;
     }
 
@@ -102,7 +134,7 @@ struct CourtyardScreen : IScreen<Screen>
         var map = art.CourtyardMap.Copy();
         var rows = art.Courtyard;
         var gems = List<Gem>.Create();
-        var things = List<Billboard>.Create();
+        var props = List<Prop>.Create();
         var obstacles = List<Vector2>.Create();
         var start = Vector2.Create(1.5, 1.5);
         for (var y = 0; y < rows.Length; y += 1)
@@ -116,19 +148,26 @@ struct CourtyardScreen : IScreen<Screen>
                 case 'P':
                     start = center;
                     break;
-                case 'o': case 'x': case 'y': case 'q': case 'z':
+                case 'o': case 'x': case 'y': case 'q': case 'k':
                     gems.Add(Gem { Position = center, Floor = floor });
                     break;
                 case 'T':
-                    things.Add(Billboard.Create(art.Things, 0, center, floor, 1.0, 1.5));
+                    props.Add(_Prop(center, floor, 1.0, 1.5, _Still(0), 0.0));
                     obstacles.Add(center);
                     break;
                 case 'b':
-                    things.Add(Billboard.Create(art.Things, 1, center, floor, 0.8, 1.2));
+                    props.Add(_Prop(center, floor, 0.8, 1.2, _Still(1), 0.0));
                     break;
                 case 'L':
-                    things.Add(Billboard.Create(art.Things, 2, center, floor, 0.6, 0.9));
+                    // the lanterns flicker, each from another point of its flame
+                    var flicker = SpriteAnimation.Looping("flicker", [2, 3, 2, 2, 4, 2, 3, 3, 2, 4, 4, 2], 9.0);
+                    props.Add(_Prop(center, floor, 0.6, 0.9, flicker, (double)x * 0.37));
                     obstacles.Add(center);
+                    break;
+                case 'f':
+                    // the flag stands at the corner of the platform, so that its cloth hangs over it
+                    var pole = Vector2.Create((double)x + 0.25, (double)y + 0.25);
+                    props.Add(_Prop(pole, floor, 0.9, 1.35, SpriteAnimation.Looping("wave", [5, 6, 7, 8], 6.0), 0.0));
                     break;
                 }
             }
@@ -145,15 +184,27 @@ struct CourtyardScreen : IScreen<Screen>
             Position = start,
             Angle = -Math.PI / 2.0,   // north, towards the pool and the platform
             Gems = gems,
-            Things = things,
+            Props = props,
             Obstacles = obstacles,
             MapColors = colors,
+            DoorAhead = -1,
+            LiftAhead = -1,
             HallDoor = map.DoorAt(12, 12),
             Message = "",
         };
         screen.Feet = map.FloorUnder(start, Radius);
         screen.ViewZ = screen.Feet + Eye;
         return screen;
+    }
+
+    static Prop _Prop(Vector2 position, double floor, double width, double height, SpriteAnimation animation, double phase)
+    {
+        return Prop { Position = position, Floor = floor, Width = width, Height = height, Animation = animation, Phase = phase };
+    }
+
+    static SpriteAnimation _Still(int frame)
+    {
+        return SpriteAnimation.Looping("still", [frame], 1.0);
     }
 
     void Update(ref Frame<Screen> frame)
@@ -180,7 +231,7 @@ struct CourtyardScreen : IScreen<Screen>
         double target = Feet + Eye + 0.015 * Math.Sin(Bob);
         ViewZ += (target - ViewZ) * Math.Min(1.0, dt * 18.0);
         _Collect(frame.Audio);
-        _Doors(actions, frame.Audio, dt);
+        _Machines(actions, frame.Audio, dt);
         MessageTime = Math.Max(0.0, MessageTime - dt);
     }
 
@@ -189,17 +240,17 @@ struct CourtyardScreen : IScreen<Screen>
         var camera = Camera3D.Create(Position, ViewZ, Angle);
         camera.Pitch = Pitch;
         var billboards = List<Billboard>.Create();
-        foreach (var thing in Things)
-            billboards.Add(thing);
+        foreach (var prop in Props)
+            billboards.Add(Billboard.Animated(Art.Things, prop.Animation, Time + prop.Phase, prop.Position, prop.Floor, prop.Width, prop.Height));
+        var turning = SpriteAnimation.Looping("turn", SpriteAnimation.Range(0, 4), 8.0);
         for (var i = 0; i < Gems.Count(); i += 1)
         {
             var gem = Gems[i];
             if (gem.Found)
                 continue;
-            // the crystals hover, bob and turn
+            // the crystals hover, bob and turn, each a little later than the one before
             double hover = 0.12 + 0.05 * Math.Sin(Time * 2.0 + (double)i);
-            int frame = ((int)(Time * 8.0) + i) % 4;
-            billboards.Add(Billboard.Create(Art.Crystal, frame, gem.Position, gem.Floor + hover, 0.22, 0.33));
+            billboards.Add(Billboard.Animated(Art.Crystal, turning, Time + (double)i / 8.0, gem.Position, gem.Floor + hover, 0.22, 0.33));
         }
         Raycaster.Render(renderer.Screen, Map, camera, billboards.ToArray());
         _Hud(ref renderer);
@@ -250,7 +301,8 @@ struct CourtyardScreen : IScreen<Screen>
     void _Fall(const ref Actions<Action> actions, Mixer audio, double dt)
     {
         double floor = Map.FloorUnder(Position, Radius);
-        bool standing = Feet <= floor + 0.001 && RiseSpeed <= 0.0;
+        // standing on a floor that goes down a little (a lift) keeps the feet on it instead of falling a bit each frame
+        bool standing = (Feet <= floor + 0.001 && RiseSpeed <= 0.0) || (RiseSpeed == 0.0 && Feet - floor < 0.06);
         if (standing && actions.JustPressed(Action.Leap))
         {
             RiseSpeed = LeapSpeed;
@@ -299,46 +351,53 @@ struct CourtyardScreen : IScreen<Screen>
         }
     }
 
-    // ---- the doors ----
+    // ---- the doors and the lift ----
 
-    void _Doors(const ref Actions<Action> actions, Mixer audio, double dt)
+    void _Machines(const ref Actions<Action> actions, Mixer audio, double dt)
     {
         var forward = Vector2.Create(Math.Cos(Angle), Math.Sin(Angle));
         DoorAhead = Map.FindDoor(Position, forward, Reach, Feet + 0.35);
-        if (actions.JustPressed(Action.Use) && DoorAhead >= 0)
+        // the lift the player stands on, or else the one they look at (to call it up or down)
+        LiftAhead = Map.LiftUnder(Position, 0.0);
+        if (LiftAhead < 0)
+            LiftAhead = Map.FindLift(Position, forward, Reach, Feet + 0.35);
+        if (actions.JustPressed(Action.Use))
         {
-            if (Map.Doors[DoorAhead].Locked)
+            if (DoorAhead >= 0)
             {
-                _Say($"Locked: find {HallCrystals} crystals");
-                audio.Play(Voice.Of(Art.Sounds.Select).Pitched(0.5));
+                if (Map.Doors[DoorAhead].Locked)
+                {
+                    _Say($"Locked: find {HallCrystals} crystals");
+                    audio.Play(Voice.Of(Art.Sounds.Select).Pitched(0.5));
+                }
+                else if (Map.ToggleDoor(DoorAhead))
+                    _Sound(audio, Map.Doors[DoorAhead].Center(), Art.Sounds.Door, 1.0, 1.0);
             }
-            else if (Map.ToggleDoor(DoorAhead))
-                _DoorSound(audio, DoorAhead, 1.0);
+            else if (LiftAhead >= 0 && Map.ToggleLift(LiftAhead))
+                _Sound(audio, Map.Lifts[LiftAhead].Center(), Art.Sounds.Door, 0.6, 0.8);
         }
-        // the doors move; one that would come down on the player goes up again. The changes that the game did not
-        // ask for get their sounds here: a door that closes by itself, one that shuts
+        // the doors and the lift move; a door that would come down on the player goes up again. The changes that the
+        // game did not ask for get their sounds here: a door that closes by itself, a lift that comes down, a stop
         Vector2[] bodies = [Position];
         foreach (var e in Map.Update(dt, bodies, Radius))
         {
-            if (e.State == DoorState.Closing || e.State == DoorState.Opening)
-                _DoorSound(audio, e.Door, 1.0);
-            else if (e.State == DoorState.Closed)
-                _DoorSound(audio, e.Door, 0.0);
+            var where = e.IsDoor() ? Map.Doors[e.Index].Center() : Map.Lifts[e.Index].Center();
+            if (e.IsStart())
+                _Sound(audio, where, Art.Sounds.Door, e.IsDoor() ? 1.0 : 0.6, e.IsDoor() ? 1.0 : 0.8);
+            else if (e.Kind == MapEventKind.DoorClosed || e.Kind == MapEventKind.LiftTop || e.Kind == MapEventKind.LiftBottom)
+                _Sound(audio, where, Art.Sounds.Land, 0.7, 0.6);
         }
     }
 
-    // the sound of the door `index`, heard from where it is: louder near, on its side
-    void _DoorSound(Mixer audio, int index, double moving)
+    // `sound` at `pitch` and `loudness`, heard from `where`: louder near, on its side
+    void _Sound(Mixer audio, Vector2 where, Sound sound, double pitch, double loudness)
     {
-        var offset = Map.Doors[index].Center().Subtract(Position);
+        var offset = where.Subtract(Position);
         double distance = offset.Length();
         var right = Vector2.Create(-Math.Sin(Angle), Math.Cos(Angle));
         double pan = distance > 0.01 ? offset.Dot(right) / distance : 0.0;
         double volume = Math.Clamp(1.2 - distance / 8.0, 0.15, 1.0);
-        if (moving > 0.0)
-            audio.Play(Art.Sounds.Door, volume, pan);
-        else
-            audio.Play(Voice.Of(Art.Sounds.Land).At(volume * 0.6).Panned(pan).Pitched(0.7));
+        audio.Play(Voice.Of(sound).At(volume * loudness).Panned(pan).Pitched(pitch));
     }
 
     void _Say(string message)
@@ -364,6 +423,13 @@ struct CourtyardScreen : IScreen<Screen>
             string prompt = door.Locked ? what : $"{KeyName(keys, Action.Use)}: {what}";
             renderer.Canvas.Text(font, (Width - font.Measure(prompt)) / 2, Height / 2 + 24, prompt, Color.White());
         }
+        else if (LiftAhead >= 0)
+        {
+            var lift = Map.Lifts[LiftAhead];
+            bool up = lift.State == LiftState.Bottom || lift.State == LiftState.Lowering;
+            string prompt = $"{KeyName(keys, Action.Use)}: LIFT {(up ? "UP" : "DOWN")}";
+            renderer.Canvas.Text(font, (Width - font.Measure(prompt)) / 2, Height / 2 + 24, prompt, Color.White());
+        }
         if (MessageTime > 0.0)
         {
             int width = Art.Font.Measure(Message);
@@ -373,7 +439,7 @@ struct CourtyardScreen : IScreen<Screen>
         renderer.Canvas.FillRect(Rect.Create(0, Height - 21, Width, 21), Color.Black().WithAlpha(140));
         var gray = Color.FromRgb(0xC8D3E0u);
         string walk = $"{KeyName(keys, Action.Up)} {KeyName(keys, Action.Down)}: WALK  {KeyName(keys, Action.Left)} {KeyName(keys, Action.Right)}: TURN  {KeyName(keys, Action.StrafeLeft)} {KeyName(keys, Action.StrafeRight)}: ASIDE";
-        string more = $"{KeyName(keys, Action.Leap)}: JUMP  {KeyName(keys, Action.Use)}: DOOR  {KeyName(keys, Action.Look)}: LOOK  {KeyName(keys, Action.Back)}: TITLE";
+        string more = $"{KeyName(keys, Action.Leap)}: JUMP  {KeyName(keys, Action.Use)}: USE  {KeyName(keys, Action.Look)}: LOOK  {KeyName(keys, Action.Back)}: TITLE";
         renderer.Canvas.Text(font, 4, Height - 19, walk, gray);
         renderer.Canvas.Text(font, 4, Height - 10, more, gray);
     }

@@ -1,0 +1,70 @@
+namespace Pyrite;
+
+/// Where a [Lift] is in its movement.
+enum LiftState : int32
+{
+    /// At its low height.
+    Bottom,
+    /// Going up.
+    Rising,
+    /// At its high height.
+    Top,
+    /// Going down.
+    Lowering,
+}
+
+/// A lift of a [GridMap]: a cell whose floor moves between a low and a high height. What stands on it rides along: a
+/// game puts the feet of its bodies on [GridMap.FloorUnder] each frame (and keeps them there when the floor goes down
+/// a little), so a lift needs no special case. With a waiting time it goes back down by itself, like the lifts of
+/// old shooters.
+///
+/// Made by [GridMap.AddLift]; started by [GridMap.ToggleLift] and moved by [GridMap.Update].
+struct Lift
+{
+    /// The column of its cell.
+    int X;
+    /// The row of its cell.
+    int Y;
+    /// The height of its floor at the bottom.
+    double Low;
+    /// The height of its floor at the top.
+    double High;
+    /// How fast it moves, in units of height a second.
+    double Speed;
+    /// The seconds it waits at the top before it goes down by itself; 0: it stays until it is sent.
+    double Wait;
+    /// Where it is in its movement.
+    LiftState State;
+    /// Whether it does not move when it is sent ([GridMap.ToggleLift] refuses).
+    bool Locked;
+    /// The seconds left until it goes down, while it waits at the top.
+    double Timer;
+
+    /// How far up it is: 0 at the bottom, 1 at the top.
+    double Height(const ref GridMap map)
+    {
+        if (High <= Low)
+            return 0.0;
+        return Math.Clamp((map.Get(X, Y).Floor - Low) / (High - Low), 0.0, 1.0);
+    }
+
+    /// The middle of its cell.
+    Vector2 Center()
+    {
+        return Vector2.Create((double)X + 0.5, (double)Y + 0.5);
+    }
+}
+
+/// How a texture of a [GridMap] changes over time ([GridMap.AnimateTexture], [GridMap.ScrollTexture]): water that
+/// ripples and flows, lava, a waterfall, a screen.
+struct TextureAnimation
+{
+    /// The texture that changes.
+    int Texture;
+    /// The textures it shows in turn (its frames are indices of [GridMap.Textures]); no frames: it stays itself.
+    SpriteAnimation Frames;
+    /// How far it moves across, in texture widths a second (east on floors and ceilings, along walls).
+    double ScrollU;
+    /// How far it moves, in texture heights a second (south on floors and ceilings, down on walls).
+    double ScrollV;
+}

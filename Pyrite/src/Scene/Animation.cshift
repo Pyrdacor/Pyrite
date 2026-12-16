@@ -33,6 +33,19 @@ struct SpriteAnimation
         return frames;
     }
 
+    /// The frame of the sheet that is shown `time` seconds after the start (a looping animation starts again, one
+    /// that plays once stays on its last frame): for things that keep their own time, such as billboards.
+    int FrameAt(double time)
+    {
+        int count = Frames.Length;
+        if (count == 0)
+            return 0;
+        if (FramesPerSecond <= 0.0)
+            return Frames[0];
+        int step = (int)Math.Floor(Math.Max(time, 0.0) * FramesPerSecond);
+        return Frames[Loop ? step % count : Math.Min(step, count - 1)];
+    }
+
     /// The seconds from the first frame to the end of the last one.
     double Duration()
     {

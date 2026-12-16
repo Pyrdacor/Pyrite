@@ -171,11 +171,11 @@ GridMap _DoorCorridor(string middle, double stayOpen)
     return map;
 }
 
-bool _Has(ReadOnlySlice<DoorEvent> events, DoorState state)
+bool _Has(ReadOnlySlice<MapEvent> events, MapEventKind kind)
 {
     foreach (var e in events)
     {
-        if (e.State == state)
+        if (e.Kind == kind)
             return true;
     }
     return false;
@@ -203,7 +203,7 @@ test "a door is a wall until it opens, and rises out of the way"
     Assert.True(map.Move(Vector2.Create(2.5, 1.5), Vector2.Create(0.4, 0.0), 0.25, 0.0, 0.7, 0.3).X < 2.76);
 
     var events = map.Update(0.3);
-    Assert.True(_Has(events, DoorState.Open));
+    Assert.True(_Has(events, MapEventKind.DoorOpen));
     Assert.True(map.Doors[0].State == DoorState.Open);
     Assert.True(map.Move(Vector2.Create(2.5, 1.5), Vector2.Create(0.4, 0.0), 0.25, 0.0, 0.7, 0.3).X > 2.85);
     // open, nothing of the door shows: the far wall is red again
@@ -220,11 +220,11 @@ test "a door closes by itself, but not onto a body"
     Vector2[] away = [Vector2.Create(1.5, 1.5)];
     Assert.Equal(0, map.Update(1.1, under, 0.2).Length);   // it waits while the body stands there
     Assert.True(map.Doors[0].State == DoorState.Open);
-    Assert.True(_Has(map.Update(0.6, away, 0.2), DoorState.Closing));
-    Assert.True(_Has(map.Update(0.1, under, 0.2), DoorState.Opening));   // it goes back up
+    Assert.True(_Has(map.Update(0.6, away, 0.2), MapEventKind.DoorClosing));
+    Assert.True(_Has(map.Update(0.1, under, 0.2), MapEventKind.DoorOpening));   // it goes back up
     map.Update(0.2, away, 0.2);
     map.CloseDoor(0);
-    Assert.True(_Has(map.Update(0.6, away, 0.2), DoorState.Closed));
+    Assert.True(_Has(map.Update(0.6, away, 0.2), MapEventKind.DoorClosed));
     Assert.True(map.Get(3, 1).IsClosed());
 }
 
@@ -252,4 +252,83 @@ test "the door ahead is found, not through a wall"
     Assert.Equal(0, map.FindDoor(Vector2.Create(3.5, 1.5), Vector2.Create(1.0, 0.0), 1.0, 0.5));   // standing in it
     var walled = _DoorCorridor("#.#...#", 0.0);
     Assert.Equal(-1, walled.FindDoor(Vector2.Create(1.5, 1.5), Vector2.Create(1.0, 0.0), 5.0, 0.5));
+}
+
+test "a lift carries its floor up, waits and comes down"
+{
+    var map = _Corridor("#.....#");
+    int lift = map.AddLift(3, 1, 0.0, 0.6, 1.2, 1.0);
+    Assert.Equal(0, map.LiftAt(3, 1));
+    Assert.Equal(0, map.LiftUnder(Vector2.Create(3.5, 1.5), 0.2));
+    Assert.Equal(0, map.LiftUnder(Vector2.Create(2.9, 1.5), 0.2));   // a foot on it
+    Assert.Equal(-1, map.LiftUnder(Vector2.Create(2.5, 1.5), 0.2));
+    Assert.True(map.ToggleLift(lift));
+    map.Update(0.25);
+    Assert.True(Math.Abs(map.FloorUnder(Vector2.Create(3.5, 1.5), 0.2) - 0.3) < 0.001);
+    Assert.True(_Has(map.Update(0.3), MapEventKind.LiftTop));
+    Assert.Equal(0.6, map.Get(3, 1).Floor);
+    Assert.Equal(1.0, map.Lifts[lift].Height(map));
+    // up, it is a step too high to walk onto from the corridor
+    Assert.True(map.Move(Vector2.Create(2.5, 1.5), Vector2.Create(0.4, 0.0), 0.25, 0.0, 0.3, 0.3).X < 2.76);
+    Assert.True(_Has(map.Update(1.1), MapEventKind.LiftLowering));
+    Assert.True(_Has(map.Update(0.6), MapEventKind.LiftBottom));
+    Assert.Equal(0.0, map.Get(3, 1).Floor);
+    map.SetLiftLocked(lift, true);
+    Assert.False(map.ToggleLift(lift));
+}
+
+test "a lift is found ahead and from on top of it"
+{
+    var map = _Corridor("#.....#");
+    map.AddLift(3, 1, 0.0, 0.6, 1.2, 0.0);
+    Assert.Equal(0, map.FindLift(Vector2.Create(1.5, 1.5), Vector2.Create(1.0, 0.0), 2.0, 0.3));
+    Assert.Equal(0, map.FindLift(Vector2.Create(3.5, 1.5), Vector2.Create(-1.0, 0.0), 1.0, 0.3));
+    Assert.Equal(-1, map.FindLift(Vector2.Create(1.5, 1.5), Vector2.Create(-1.0, 0.0), 2.0, 0.3));
+    Assert.Equal(-1, map.FindDoor(Vector2.Create(1.5, 1.5), Vector2.Create(1.0, 0.0), 2.0, 0.3));
+}
+
+test "animated textures change with the time of the map, and scrolling ones move"
+{
+    var map = _Corridor("#....#");
+    // the floor (texture 1, green) turns red (texture 0) every second half second
+    int[] frames = [1, 0];
+    map.AnimateTexture(1, SpriteAnimation.Looping("water", frames, 2.0));
+    Assert.Equal(1, map.TextureNow(1));
+    Assert.Equal(_Rgb(0, 255, 0), _Look(map, new Billboard[0]).GetArgb(32, 47));
+    map.Update(0.6);
+    Assert.Equal(0, map.TextureNow(1));
+    Assert.Equal(_Rgb(255, 0, 0), _Look(map, new Billboard[0]).GetArgb(32, 47));
+    Assert.Equal(2, map.TextureNow(2));   // not animated
+
+    // a floor of two columns, red and blue, moves east by half a texture a second
+    var stripes = Image.Create(2, 1);
+    stripes.SetPixel(0, 0, Color.FromRgb(255, 0, 0));
+    stripes.SetPixel(1, 0, Color.FromRgb(0, 0, 255));
+    var plain = _Corridor("#....#");
+    plain.Textures[1] = stripes;
+    plain.ScrollTexture(1, 0.5, 0.0);
+    var raycaster = Raycaster.Create();
+    var picture = Image.Create(64, 48);
+    // look east and down at the floor 0.7 cells ahead (x 2.2): the left, red half of the texture
+    var camera = Camera3D.Create(Vector2.Create(1.5, 1.5), 0.5, 0.0);
+    camera.Pitch = -0.4;
+    raycaster.Render(picture, plain, camera, new Billboard[0]);
+    Assert.Equal(_Rgb(255, 0, 0), picture.GetArgb(32, 40));
+    plain.Update(1.0);   // half a texture further: the other color
+    raycaster.Render(picture, plain, camera, new Billboard[0]);
+    Assert.Equal(_Rgb(0, 0, 255), picture.GetArgb(32, 40));
+    var copy = plain.Copy();
+    Assert.Equal(1, copy.Animations.Count());
+}
+
+test "an animated billboard shows the frame of its time"
+{
+    var sheet = SpriteSheet.Create(Image.Create(8, 4), 4, 4);
+    var anim = SpriteAnimation.Looping("flicker", [0, 1], 4.0);
+    Assert.Equal(0, anim.FrameAt(0.1));
+    Assert.Equal(1, anim.FrameAt(0.3));
+    Assert.Equal(0, anim.FrameAt(0.55));
+    var b = Billboard.Animated(sheet, anim, 0.3, Vector2.Create(1.5, 1.5), 0.0, 1.0, 1.0);
+    Assert.Equal(4, b.Source.X);
+    Assert.Equal(1, SpriteAnimation.Once("boom", [0, 1], 4.0).FrameAt(9.0));
 }
